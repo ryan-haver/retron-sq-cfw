@@ -1,0 +1,3 @@
+snes9x_2005_audio_interpolation = "linear"
+snes9x_2005_frameskip = "disabled"
+snes9x_2005_overclock_cycles = "disabled"

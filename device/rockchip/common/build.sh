@@ -61,45 +61,18 @@ function build_uboot(){
 
 function build_sdcard(){
 	if [ "x$RK_KERNEL_DTS" == "xrk3128-brk01" ];then
-		SDCARD_SIZE=128
-		date=$(date '+%Y%m%d')
-		SDCARD_IMG="$date-$RK_KERNEL_DTS-sdcard-${SDCARD_SIZE}MB${FACTORY}.img"
-		SDCARD_ZIP_IMG="$date-rk3128-brk01-sdcard-${SDCARD_SIZE}MB${FACTORY}.zip"
-		DDR_BIN="../rkbin/bin/rk3128-sdcard/rk3128_ddr_300MHz_v2.09_uart0_20181106.bin"
-		MINI_BIN="../rkbin/bin/rk3128-sdcard/rk312x_miniloader_v2.54_181106.bin"
-		cd rockdev/
-		dd if=/dev/zero of=$SDCARD_IMG bs=1M count=${SDCARD_SIZE}
-		parted -s $SDCARD_IMG mklabel gpt
-		parted -s $SDCARD_IMG mkpart uboot      4M 8M
-		parted -s $SDCARD_IMG mkpart trust      8M 12M
-		parted -s $SDCARD_IMG mkpart boot      12M 20M
-		parted -s $SDCARD_IMG mkpart rootfs    20M 60M
-		parted -s $SDCARD_IMG mkpart userdata    60M ${SDCARD_SIZE}M
-		partprobe
-		sgdisk --partition-guid=4:614e0000-0000-4b53-8000-1d28000054a9 $SDCARD_IMG
-
-		../u-boot/tools/mkimage -n rk3128 -T rksd -d $DDR_BIN ./idbloader-sdcard.img
-		cat $MINI_BIN >> ./idbloader-sdcard.img
-
-		LOOP=$(sudo losetup -f |sed 's/\/dev\///g')
-		echo ${LOOP}
-		if [[ "x${LOOP}" != "x" ]]; then
-			sudo kpartx -av $SDCARD_IMG
-			sleep 3
-			sudo dd conv=nocreat if=./idbloader-sdcard.img of=/dev/${LOOP} seek=64
-			sudo dd conv=nocreat if=./uboot.img of=/dev/mapper/${LOOP}p1
-			sudo dd conv=nocreat if=./trust.img of=/dev/mapper/${LOOP}p2
-			sudo dd conv=nocreat if=./boot.img of=/dev/mapper/${LOOP}p3
-			sudo dd conv=nocreat if=./rootfs.img of=/dev/mapper/${LOOP}p4
-			sudo dd conv=nocreat if=./userdata.img of=/dev/mapper/${LOOP}p5
-			sudo kpartx -d $SDCARD_IMG
-			zip -r $SDCARD_ZIP_IMG $SDCARD_IMG
-			printf "\nSDCard Image : [$SDCARD_IMG]\n"
-			printf "SDCard ZIP Image : [$SDCARD_ZIP_IMG]\n"
+		echo "============Start build SD card image============"
+		# Use CFW SD card builder script (works without sudo/losetup)
+		CFW_SCRIPT="$TOP_DIR/cfw/scripts/mk-sdcard-cfw.sh"
+		if [ -f "$CFW_SCRIPT" ]; then
+			export BUILD_DIR="$TOP_DIR"
+			export CFW_VERSION="${CFW_VERSION:-1.2.0}"
+			chmod +x "$CFW_SCRIPT"
+			"$CFW_SCRIPT"
 		else
-			printf "\n No loop device can be used \n"
+			echo "ERROR: CFW SD card script not found: $CFW_SCRIPT"
+			exit 1
 		fi
-		cd ../
 	else
 		printf "\n Not Support SDCard image\n"
 	fi
@@ -112,8 +85,28 @@ function build_kernel(){
 	echo "TARGET_KERNEL_CONFIG =$RK_KERNEL_DEFCONFIG"
 	echo "TARGET_KERNEL_DTS    =$RK_KERNEL_DTS"
 	echo "=========================================="
-	cd $TOP_DIR/kernel && make ARCH=$RK_ARCH $RK_KERNEL_DEFCONFIG && make ARCH=$RK_ARCH $RK_KERNEL_DTS.img -j$RK_JOBS && cd -
-	if [ $? -eq 0 ]; then
+	cd $TOP_DIR/kernel
+	make ARCH=$RK_ARCH $RK_KERNEL_DEFCONFIG
+	if [ $? -ne 0 ]; then
+		echo "ERROR: Failed to generate kernel configuration!"
+		exit 1
+	fi
+
+	# Audit Kernel configuration against RetroN SQ specifications
+	LINTER_BIN="$TOP_DIR/check_kernel_config.sh"
+	if [ -f "$LINTER_BIN" ]; then
+		echo "==> Auditing Kernel configuration against RetroN SQ specifications..."
+		"$LINTER_BIN" "$TOP_DIR/kernel/.config"
+		if [ $? -ne 0 ]; then
+			echo "ERROR: Kernel .config fails architectural requirements. Aborting compilation!"
+			exit 1
+		fi
+	fi
+
+	make ARCH=$RK_ARCH $RK_KERNEL_DTS.img -j$RK_JOBS
+	BUILD_STATUS=$?
+	cd -
+	if [ $BUILD_STATUS -eq 0 ]; then
 		echo "====Build kernel ok!===="
 	else
 		echo "====Build kernel failed!===="

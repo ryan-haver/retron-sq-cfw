@@ -183,8 +183,8 @@
 		simple-audio-card,widgets =
 			"Headphone", "Headphone Jack";
 		simple-audio-card,routing =
-			"Headphone Jack", "HPOL",
-			"Headphone Jack", "HPOR";
+			"Headphone Jack", "HPOUTL",
+			"Headphone Jack", "HPOUTR";
 
 		simple-audio-card,dai-link@0 {
 			format = "i2s";

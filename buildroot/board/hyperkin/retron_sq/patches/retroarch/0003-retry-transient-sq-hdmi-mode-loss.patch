@@ -1,0 +1,80 @@
+retroarch: let the SQ HDMI link settle on menu re-entry
+
+When SQ 09 returned from content, the RK3128 reported one disconnected
+connector with no modes on three successive KMS probes. Re-read the
+advertised HDMI-A output for up to ten 100 ms intervals per probe.
+Leave multi-output selection alone. Retain only a fresh, usable result.
+
+--- a/gfx/common/drm_common.c
++++ b/gfx/common/drm_common.c
+@@ -19,6 +19,7 @@
+ 
+ #include "../../verbosity.h"
+ 
++#include <poll.h>
+ #include "drm_common.h"
+ 
+ /* TODO/FIXME - globals */
+@@ -63,6 +64,51 @@
+    return true;
+ }
+ 
++/* The RK3128 may still be re-reading EDID when a core closes. Only
++ * retry the SQ's sole HDMI-A connector, never a different output. */
++static drmModeConnectorPtr sq_read_connector(int fd, uint32_t id,
++      unsigned monitor)
++{
++   unsigned retry;
++   drmModeConnectorPtr conn = drmModeGetConnector(fd, id);
++
++   if (monitor != 1 || g_drm_resources->count_connectors != 1 ||
++       g_drm_resources->count_crtcs != 1 || !conn ||
++       conn->connector_type != DRM_MODE_CONNECTOR_HDMIA)
++      return conn;
++
++   for (retry = 0; ; retry++)
++   {
++      if (conn)
++      {
++         if (conn->connector_id != id ||
++             conn->connector_type != DRM_MODE_CONNECTOR_HDMIA)
++         {
++            drmModeFreeConnector(conn);
++            return NULL;
++         }
++         if (conn->connection == DRM_MODE_CONNECTED &&
++             conn->count_modes > 0 && conn->modes)
++         {
++            if (retry)
++               RARCH_LOG("[DRM]: SQ HDMI retry: ready after %u waits.\n", retry);
++            return conn;
++         }
++         drmModeFreeConnector(conn);
++      }
++
++      if (retry == 10)
++      {
++         RARCH_WARN("[DRM]: SQ HDMI retry: still unavailable after %u waits.\n", retry);
++         return NULL;
++      }
++      if (!retry)
++         RARCH_LOG("[DRM]: SQ HDMI retry: waiting for display modes.\n");
++      poll(NULL, 0, 100);
++      conn = drmModeGetConnector(fd, id);
++   }
++}
++
+ bool drm_get_connector(int fd, unsigned monitor_index)
+ {
+    unsigned i;
+@@ -96,8 +142,8 @@
+ 
+    for (i = 0; (int)i < g_drm_resources->count_connectors; i++)
+    {
+-      g_drm_connector = drmModeGetConnector(fd,
+-            g_drm_resources->connectors[i]);
++      g_drm_connector = sq_read_connector(fd,
++            g_drm_resources->connectors[i], monitor);
+ 
+       if (!g_drm_connector)
+          continue;

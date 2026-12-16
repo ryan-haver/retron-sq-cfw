@@ -1,0 +1,10 @@
+#!/bin/sh
+# Explicit foreground mode inside start-stop-daemon's background owner.
+case "$1" in
+  start)
+    start-stop-daemon -S -b -m -p "${RQ_ROOT:-}/run/input-event-daemon.pid" \
+      -x "${RQ_ROOT:-}/usr/bin/input-event-daemon" -- -D ;;
+  stop)
+    start-stop-daemon -K -p "${RQ_ROOT:-}/run/input-event-daemon.pid" -x "${RQ_ROOT:-}/usr/bin/input-event-daemon" ;;
+  *) exit 2 ;;
+esac

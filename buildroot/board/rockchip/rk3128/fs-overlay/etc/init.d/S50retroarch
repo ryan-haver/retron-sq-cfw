@@ -1,0 +1,93 @@
+#!/bin/sh
+#
+# /etc/init.d/S50retroarch
+#
+# System V Init script to launch optimized standalone KMS-DRM RetroArch 
+# and cartridge dumper loop directly at system boot.
+# Bypasses the heavy Weston compositor to reclaim ~40MB RAM.
+#
+# Ensure this file is compiled as 755 (rwxr-xr-x) to prevent early-boot panics.
+#
+
+LAUNCHER="/userdata/custom_check_dumper.sh"
+RETROARCH_DIR="/userdata/retroarch"
+CONFIG="/userdata/retroarch/retroarch.cfg"
+LOG_FILE="/userdata/retroarch/startup.log"
+
+# Enforce raw hardware acceleration rendering variables
+export SDL_VIDEODRIVER=kmsdrm
+export EGL_PLATFORM=drm
+export MALI_NOCURSOR=1
+
+start() {
+    echo "==> Starting Standalone KMS/DRM RetroArch Pipeline..."
+
+    # Ensure /userdata mount is fully populated before continuing
+    if [ ! -d "/userdata" ]; then
+        echo "ERROR: /userdata partition is not mounted!" >&2
+        exit 1
+    fi
+
+    # Core directory structural checks (preventing udev panic fallback)
+    mkdir -p /userdata/run
+    mkdir -p /userdata/system
+    
+    # Auto-execute core configurations and optimizations
+    [ -x "/userdata/deploy_gpsp_fixes.sh" ] && /userdata/deploy_gpsp_fixes.sh
+    [ -x "/userdata/deploy_audio_fixes.sh" ] && /userdata/deploy_audio_fixes.sh
+
+    # Check if custom launcher dumper loop exists and is executable
+    if [ ! -x "$LAUNCHER" ]; then
+        echo "ERROR: Custom launcher script $LAUNCHER not found or not executable!" >&2
+        exit 1
+    fi
+
+    # Spawn the launcher dumper in the foreground on the active virtual terminal (tty1)
+    # This prevents raw keystroke leakage to the background shell.
+    echo "==> Handing off execution loop to $LAUNCHER..."
+    setsid "$LAUNCHER" < /dev/tty1 > /dev/tty1 2>&1 &
+    echo $! > /var/run/retroarch.pid
+    
+    echo "RetroArch service spawned successfully."
+}
+
+stop() {
+    echo "==> Stopping RetroArch Pipeline..."
+    if [ -f "/var/run/retroarch.pid" ]; then
+        PID=$(cat /var/run/retroarch.pid)
+        kill -15 "$PID" 2>/dev/null
+        sleep 1
+        kill -9 "$PID" 2>/dev/null
+        rm -f /var/run/retroarch.pid
+    fi
+    
+    # Force clean process-group teardown of emulators and watchers
+    killall retroarch 2>/dev/null
+    killall custom_check_dumper.sh 2>/dev/null
+    killall inotifywait 2>/dev/null
+    echo "Teardown complete."
+}
+
+restart() {
+    stop
+    sleep 1
+    start
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+    stop)
+        stop
+        ;;
+    restart|reload)
+        restart
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}"
+        exit 1
+        ;;
+esac
+
+exit 0

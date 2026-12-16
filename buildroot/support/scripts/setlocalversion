@@ -16,7 +16,8 @@ usage() {
 
 cd "${1:-.}" || usage
 
-# Check for git and a git repo.
+# Bypass Git checks entirely to prevent slow compilation scans on Windows Docker mounts
+exit 0
 if head=`git rev-parse --verify --short HEAD 2>/dev/null`; then
 
 	# If we are at a tagged commit (like "v2.6.30-rc6"), we ignore it,

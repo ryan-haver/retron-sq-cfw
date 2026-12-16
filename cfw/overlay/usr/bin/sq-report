@@ -1,0 +1,244 @@
+#!/bin/sh
+# Bounded private reports on the verified ext2 SD partition. No device reads
+# through /dev, process arguments, environment dumps or raw save contents.
+set -u
+umask 077
+. /etc/retron-storage.sh
+RUN=/run/retron
+NET=/run/sq-ethernet
+SYS=/sys
+PROC=/proc
+REPORT=$USERDATA/SQREPORT
+
+case "${1:-}" in
+    START|READY|LATE|CART|RESET|FAULT|EXIT) phase=$1 ;;
+    *) exit 2 ;;
+esac
+
+section() { printf '\n[%s]\n' "$*"; }
+field() {
+    [ -r "$1" ] || return 0
+    printf '%s=' "$1"
+    head -c 512 "$1" 2>/dev/null | tr '\000\r\n' '   '
+    printf '\n'
+}
+# Never include kernel command lines, device serials, wireless addresses or
+# RetroArch's complete configuration. Scrub even the selected messages.
+clean() {
+    LC_ALL=C grep -ivE '([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}|([0-9]{1,3}\.){3}[0-9]{1,3}' | LC_ALL=C awk '
+        tolower($0) ~ /serial|unique|machine id|uuid|password|secret|key=|token|address:|mac address|command line|cmdline|ssid|credential|hostname|netplay|https?:\/\// {next}
+        {gsub(/[[:cntrl:]]/," "); print substr($0,1,512)}'
+}
+capture() {
+    printf 'RetroN SQ report v1\nboot=%s\nphase=%s\n' "$number" "$phase"
+    field /etc/sq-build
+    section Platform
+    uname -srvm
+    field "$PROC/uptime"
+    if [ -f "$RUN/clock.log" ] && [ ! -L "$RUN/clock.log" ]; then
+        head -c 512 "$RUN/clock.log" | grep -Ex 'clock_(boot_unix|build_unix|resumed_from)=[0-9]{1,10}|clock_source=(kernel|build|unset)|clock_resume_failed=1|rtc0=(present|absent)|rtc0_hctosys=[01]|rtc0_driver=[a-zA-Z0-9_.-]{1,32}'
+        date -u +clock_now_unix=%s
+    fi
+    field "$PROC/device-tree/model"
+    field "$PROC/device-tree/compatible"
+    grep -iE '^(processor|model name|features|CPU |hardware|revision)' "$PROC/cpuinfo" | clean
+    for item in online present possible cpu0/cpufreq/scaling_governor cpu0/cpufreq/cpuinfo_max_freq cpu0/cpufreq/scaling_cur_freq; do
+        field "$SYS/devices/system/cpu/$item"
+    done
+    for item in "$SYS"/class/thermal/thermal_zone*/type "$SYS"/class/thermal/thermal_zone*/temp "$SYS"/class/devfreq/*/cur_freq; do
+        field "$item"
+    done
+    section Memory
+    head -c 4096 "$PROC/meminfo"
+    head -c 1024 "$PROC/swaps"
+    for item in "$SYS"/block/zram*/disksize "$SYS"/block/zram*/mm_stat "$SYS"/module/zswap/parameters/enabled; do
+        field "$item"
+    done
+    section "Onboard storage and board resources"
+    [ ! -r "$PROC/mtd" ] || head -c 2048 "$PROC/mtd" | clean
+    for node in "$SYS"/class/mtd/mtd* "$SYS"/bus/spi/devices/* "$SYS"/bus/mmc/devices/*; do
+        [ -d "$node" ] || continue
+        readlink -f "$node"
+        for key in name type size erasesize modalias; do field "$node/$key"; done
+    done
+    for node in "$PROC"/device-tree/*@*; do
+        case "${node##*/}" in
+            sfc@*|nand*@*|spi@*|*mmc@*|usb@*|gpu@*|hdmi@*|serial@*|memory@*|*codec@*|ethernet@*) ;;
+            *) continue ;;
+        esac
+        field "$node/compatible"
+        field "$node/status"
+        field "$node/dr_mode"
+    done
+    if [ "$phase" = LATE ] && [ -r "$PROC/config.gz" ]; then
+        zcat "$PROC/config.gz" | grep -E '^(# )?CONFIG_(RK_FLASH|RK_SFC|MTD|MMC|SPI_ROCKCHIP|MALI|DRM_ROCKCHIP|ZRAM|ZSWAP|EXT[24]_FS|VFAT_FS|USB_STORAGE|USB_HID|SND_SOC_ROCKCHIP|CPU_FREQ_DEFAULT_GOV)' |
+            clean | head -c 8192
+    fi
+    section Storage
+    head -c 4096 "$PROC/partitions"
+    awk '$5=="/" || $5=="/userdata" || $5=="/mnt/sdcard" || $5=="/media/usb0" || $5=="/run" { print $1,$2,$3,$4,$5,$6,$(NF-2),$(NF-1),$NF }' "$MOUNTINFO" | clean
+    df -Pk "$USERDATA"
+    for node in "$SYS_BLOCK"/mmcblk* "$SYS_BLOCK"/sd[a-z]* "$SYS_BLOCK"/zram* "$SYS_BLOCK"/rknand* "$SYS_BLOCK"/rkflash* "$SYS_BLOCK"/mtdblock*; do
+        [ -d "$node" ] || continue
+        readlink -f "$node"
+        for key in size start partition ro removable queue/logical_block_size device/type device/vendor device/model device/rev; do
+            field "$node/$key"
+        done
+        case "$(readlink -f "$node")" in
+            /sys/devices/platform/101e0000.usb/usb3/3-1/3-1:1.1/*|*/block/mmcblk0/mmcblk0p6)
+                field "$node/stat" ;;
+        esac
+        grep -E '^(MAJOR|MINOR|DEVNAME|DEVTYPE|PARTN|PARTNAME)=' "$node/uevent"
+    done
+    if [ -d "$NET" ] && [ ! -L "$NET" ]; then
+        section "USB Ethernet"
+        for key in driver lease status; do
+            [ -f "$NET/$key" ] && [ ! -L "$NET/$key" ] || continue
+            value=$(head -c 32 "$NET/$key")
+            case "$value" in
+                r8152|asix|ax88179_178a|cdc_ether|cdc_ncm|smsc95xx|dm9601|sr9700|lan78xx|\
+                STARTING|STOPPED|TESTING|TIMEOUT|"DRIVER ERROR"|"NO ADAPTER"|"NO LINK"|\
+                "DHCP WAIT"|"NO ROUTE"|"NO DNS"|"LAN READY"|"DNS FAIL"|"TCP FAIL"|"TCP OK")
+                    printf '%s=%s\n' "$key" "$value" ;;
+            esac
+        done
+        if [ -s "$NET/failed" ] && [ ! -L "$NET/failed" ]; then
+            head -c 256 "$NET/failed" |
+                grep -Ex 'mii|libphy|microchip|usbnet|r8152|asix|ax88179_178a|cdc_ether|cdc_ncm|smsc95xx|dm9601|sr9700|lan78xx' |
+                sed 's/^/load_failed=/'
+        fi
+    fi
+    section "USB topology"
+    for node in "$SYS"/bus/usb/devices/*; do
+        [ -d "$node" ] || continue
+        printf '%s ' "${node##*/}"
+        readlink -f "$node"
+        for key in idVendor idProduct bcdDevice manufacturer product speed bDeviceClass bInterfaceClass bInterfaceSubClass bInterfaceProtocol; do
+            field "$node/$key"
+        done
+        [ ! -L "$node/driver" ] || readlink -f "$node/driver"
+    done
+    section "Display and audio"
+    for item in "$SYS"/class/drm/card*-*/status "$SYS"/class/drm/card*-*/enabled "$SYS"/class/drm/card*-*/modes "$SYS"/class/graphics/fb*/name "$SYS"/class/graphics/fb*/virtual_size "$SYS"/class/graphics/fb*/bits_per_pixel "$PROC/asound/cards" "$PROC/asound/pcm" /tmp/alsa_device.cfg; do
+        field "$item"
+    done
+    section Controllers
+    grep -E '^(I:|N:|H:|B: (EV|ABS)=)' "$PROC/bus/input/devices" | clean | head -c 4096
+    section "Media and emulator"
+    for item in "$RUN"/splash.log "$RUN"/storage.log "$RUN"/boot-copy.log "$RUN"/cartridge.log "$RUN"/reader-late.log "$RUN"/archive.log "$RUN"/recovery.log "$RUN"/exited "$RUN"/exit.code "$RUN"/content.cfg; do
+        [ -f "$item" ] && [ ! -L "$item" ] || continue
+        case "$item" in
+            */exit.code) echo exited ;;
+            *) echo "${item##*/}" ;;
+        esac
+        head -c 2048 "$item" | clean
+    done
+    for flag in started stop.request sync.failed; do
+        [ ! -f "$RUN/$flag" ] || echo "$flag"
+    done
+    for obj in /usr/lib/libretro/*_libretro.so "$USERDATA"/retroarch/database/rdb/*.rdb; do
+        [ -f "$obj" ] && [ ! -L "$obj" ] && printf '%s %s\n' "${obj##*/}" "$(stat -c %s "$obj")"
+    done
+    if [ -f "$RUN/video-failure.log" ] && [ ! -L "$RUN/video-failure.log" ]; then
+        section "Primary frontend video failure"
+        grep -iE 'warn|error|fail|video|drm|kms|gl:|egl' "$RUN/video-failure.log" | clean | tail -c 4096
+        section "Stock menu"
+    fi
+    # Both portions share the same privacy filter and 20 KiB output budget.
+    # Overflow can start halfway through a line. Drop the partial record.
+    (
+        if [ -f "$RUN/retroarch.log" ] && [ ! -L "$RUN/retroarch.log" ]; then
+            cat "$RUN/retroarch.log"
+            printf '\n'
+        fi
+        if [ -f "$RUN/retroarch.last" ] && [ ! -L "$RUN/retroarch.last" ]; then
+            sed '1d' "$RUN/retroarch.last"
+        fi
+    ) | grep -iE 'warn|error|fail|udev|controller|audio|video|gamepad|alsa|drm|kms|\[gl\]|egl|vfp|neon|memory|libretro|aspect|resolution|sav(e|ing)|database|SQ check|overrides|dynarec|segmentation fault' | clean | tail -c 20480
+    section "Kernel device messages"
+    dmesg | grep -iE 'Linux version|Machine model|CPU[0-9:]|SMP:|memory:|cma:|mmc|rkflash|nand|sfc|mtd|spi|zram|sd[a-z]:|sd [0-9]|scsi|usb|hid|input:|mali|rockchip|rk31|alsa|audio|codec|drm|edid|framebuffer|hdmi|VFS:|FAT-fs|EXT[234]-fs|error|fail|warn|oops|panic|oom' | clean | tail -c 61440
+}
+
+userdata_ready || exit 1
+[ -d "$RUN" ] || mkdir -p "$RUN" || exit 1
+exec 8>"$RUN/report.lock"
+flock 8 || exit 1
+# Preserve space for game saves, and do not adopt a user's existing directory.
+df -Pk "$USERDATA" | awk 'END {exit !($4 ~ /^[0-9]+$/ && $4 >= 8192)}' || exit 1
+[ ! -L "$REPORT" ] || exit 1
+if [ ! -e "$REPORT" ]; then
+    mkdir "$REPORT" && printf 'RetroN SQ reports v1\n' > "$REPORT/FORMAT.TXT" || exit 1
+fi
+[ "$(readlink -f "$REPORT")" = "$REPORT" ] &&
+    [ -f "$REPORT/FORMAT.TXT" ] && [ ! -L "$REPORT/FORMAT.TXT" ] &&
+    [ "$(head -c 64 "$REPORT/FORMAT.TXT")" = 'RetroN SQ reports v1' ] || exit 1
+counter=$REPORT/COUNT.TXT
+[ ! -L "$counter" ] || exit 1
+if [ ! -s "$RUN/report.number" ]; then
+    number=0
+    if [ -e "$counter" ]; then
+        [ -f "$counter" ] || exit 1
+        number=$(head -c 12 "$counter")
+        case "$number" in ''|*[!0-9]*|0*|??????????*) exit 1 ;; esac
+    fi
+    number=$((number + 1))
+    seqfile=$(mktemp "$REPORT/.seq-XXXXXX") || exit 1
+    printf '%s\n' "$number" > "$seqfile" && mv -f "$seqfile" "$counter" || exit 1
+    printf '%s\n' "$number" > "$RUN/report.number" || exit 1
+else
+    number=$(cat "$RUN/report.number")
+fi
+case "$number" in ''|*[!0-9]*) exit 1 ;; esac
+target="$REPORT/B$((number % 4))$phase.TXT"
+[ ! -L "$target" ] || exit 1
+if [ -e "$target" ]; then
+    [ -f "$target" ] && [ "$(head -n 1 "$target" | head -c 64)" = 'RetroN SQ report v1' ] || exit 1
+fi
+tmp=$(mktemp "$REPORT/.report-XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+# A bounded stream prevents a noisy kernel from filling userdata.
+capture 2>/dev/null | head -c 126976 > "$tmp" || exit 1
+printf '\n[end]\n' >> "$tmp" || exit 1
+userdata_ready && mv -f "$tmp" "$target" && sync || exit 1
+
+# Only fixed status words are displayed by SQ Check. Never render raw text
+# from a cartridge, user title or kernel message on the hardware dashboard.
+if [ "$phase" = LATE ]; then : > "$RUN/report.late"; fi
+if [ "$phase" != START ]; then
+    rom=LOCAL
+    kernel=WAIT
+    log=WAIT
+    cart=NONE
+    if grep -q 'ROMS: verified read-only FAT' "$RUN/storage.log" 2>/dev/null; then rom=OK; fi
+    if [ -s "$RUN/boot-copy.log" ]; then
+        kernel=CHECK
+        if grep -qE '^(Saved SQBOOT.IMG |Existing SQBOOT.IMG verified )' "$RUN/boot-copy.log"; then
+            kernel=OK
+        fi
+    fi
+    if [ -e "$RUN/report.late" ]; then log=OK; fi
+    reader=$RUN/cartridge.log
+    if [ -f "$RUN/reader-late.log" ] && grep -qx 'No disk at the internal reader path' "$reader"; then
+        reader=$RUN/reader-late.log
+    fi
+    if [ -f "$reader" ] && [ ! -L "$reader" ]; then
+        if grep -qxE 'Reader (release unconfirmed|zero-write check failed|isolation lost)' "$reader"; then cart=CHECK
+        elif grep -qxE 'Reader (partition unavailable|unavailable)|Multiple disks on the internal reader|Unexpected reader partition layout' "$reader"; then cart=CHECK
+        elif grep -qxF 'Reader reports no media' "$reader"; then cart=EMPTY
+        elif grep -qF 'Verified cartridge loader backup. Menu only.' "$reader"; then cart=LOADER
+        elif grep -qE '^(Launching verified local copy|Verified late cartridge backup|Verified untitled cartridge backup\. Menu only\.)$' "$reader"; then cart=COPIED
+        elif grep -q 'Multiple games' "$reader"; then cart=MULTI
+        elif grep -q 'Using read-only reader' "$reader"; then cart=READER
+        elif grep -q 'No supported nonempty cartridge ROM visible' "$reader"; then cart=EMPTY
+        elif grep -q 'Reader candidate' "$reader"; then cart=CHECK
+        fi
+    fi
+    printf 'ROMS %s  LOG %s  KERNEL %s  CART %s\n' "$rom" "$log" "$kernel" "$cart" \
+        > "$RUN/status.new" && mv -f "$RUN/status.new" "$RUN/status"
+fi
+if [ "$phase" = EXIT ] && [ -s "$NET/client" ] && [ -d /run/sq-ssh/reports ] &&
+   [ -x /usr/lib/sq-ethernet/bench-snapshot ]; then
+    # Keep the last checked reports in RAM before Quit releases userdata.
+    /usr/lib/sq-ethernet/bench-snapshot || :
+fi

@@ -1,0 +1,153 @@
+#!/bin/sh
+#
+# S99debuglog - Persistent debug logging for RetroSQ CFW
+#
+# This script runs LAST (S99) after all other init scripts and services
+# have started. It captures system state and logs to the SD card for debugging.
+#
+# Logs are written to /mnt/roms/logs/ if the ROMs partition is mounted,
+# otherwise falls back to /userdata/logs/
+#
+
+LOG_DIR=""
+BOOT_LOG=""
+
+find_log_location() {
+    # Prefer SD card ROMs partition
+    if mountpoint -q /mnt/roms 2>/dev/null; then
+        LOG_DIR="/mnt/roms/logs"
+    elif [ -d /mnt/roms ]; then
+        # Directory exists but may not be mounted yet
+        LOG_DIR="/mnt/roms/logs"
+    else
+        # Fallback to userdata (NAND)
+        LOG_DIR="/userdata/logs"
+    fi
+    
+    mkdir -p "$LOG_DIR" 2>/dev/null
+    BOOT_LOG="$LOG_DIR/boot-$(date +%Y%m%d-%H%M%S).log"
+}
+
+capture_boot_log() {
+    {
+        echo "==============================================="
+        echo "RetroSQ CFW Boot Log"
+        echo "Captured: $(date)"
+        echo "==============================================="
+        echo ""
+        
+        echo "=== Kernel Version ==="
+        uname -a
+        echo ""
+        
+        echo "=== Boot Arguments ==="
+        cat /proc/cmdline
+        echo ""
+        
+        echo "=== Memory Info ==="
+        free -m
+        echo ""
+        
+        echo "=== Block Devices ==="
+        lsblk 2>/dev/null || fdisk -l 2>/dev/null
+        echo ""
+        
+        echo "=== Mount Points ==="
+        mount
+        echo ""
+        
+        echo "=== Disk Usage ==="
+        df -h
+        echo ""
+        
+        echo "=== /mnt/roms Contents ==="
+        ls -la /mnt/roms/ 2>/dev/null || echo "Not mounted"
+        echo ""
+        
+        echo "=== Running Processes ==="
+        ps aux 2>/dev/null || ps
+        echo ""
+        
+        echo "=== Display/DRM Info ==="
+        cat /sys/class/drm/card0-HDMI-A-1/status 2>/dev/null || echo "No HDMI status"
+        ls -la /dev/dri/ 2>/dev/null || echo "No DRI devices"
+        echo ""
+        
+        echo "=== Mali GPU Info ==="
+        ls -la /dev/mali* 2>/dev/null || echo "No Mali device"
+        cat /sys/devices/platform/*.gpu/devfreq/*/cur_freq 2>/dev/null || echo "No GPU freq"
+        echo ""
+        
+        echo "=== Audio Info ==="
+        cat /proc/asound/cards 2>/dev/null || echo "No audio cards"
+        echo ""
+        
+        echo "=== USB Devices ==="
+        ls -la /media/usb0/ 2>/dev/null || echo "No USB mounted"
+        echo ""
+        
+        echo "=== Last 50 dmesg Lines ==="
+        dmesg | tail -50
+        echo ""
+        
+        echo "=== Syslog (last 50 lines) ==="
+        tail -50 /var/log/messages 2>/dev/null || echo "No syslog"
+        echo ""
+        
+        echo "=== RetroArch Status ==="
+        pidof retroarch >/dev/null && echo "RetroArch is RUNNING (PID: $(pidof retroarch))" || echo "RetroArch NOT running"
+        echo ""
+        
+        echo "=== Init Script Completion ==="
+        echo "S99debuglog completed at $(date)"
+        echo "==============================================="
+        
+    } >> "$BOOT_LOG" 2>&1
+    
+    # Create symlink to latest log
+    ln -sf "$(basename "$BOOT_LOG")" "$LOG_DIR/boot-latest.log" 2>/dev/null
+    
+    # Keep only last 10 boot logs to save space
+    ls -t "$LOG_DIR"/boot-*.log 2>/dev/null | tail -n +11 | xargs rm -f 2>/dev/null
+    
+    echo "Boot log saved to: $BOOT_LOG" > /dev/console
+}
+
+start_continuous_log() {
+    # Start background logger that captures ongoing activity
+    {
+        while true; do
+            sleep 60
+            echo "[$(date)] RetroArch: $(pidof retroarch 2>/dev/null || echo 'not running')" >> "$LOG_DIR/activity.log"
+            # Rotate activity log if > 1MB
+            if [ -f "$LOG_DIR/activity.log" ] && [ $(stat -c %s "$LOG_DIR/activity.log" 2>/dev/null || echo 0) -gt 1048576 ]; then
+                mv "$LOG_DIR/activity.log" "$LOG_DIR/activity.log.old"
+            fi
+        done
+    } &
+}
+
+case "$1" in
+    start)
+        echo "Starting debug logging..."
+        find_log_location
+        capture_boot_log
+        start_continuous_log
+        ;;
+    stop)
+        echo "Stopping debug logging..."
+        # Kill background logger
+        pkill -f "activity.log" 2>/dev/null
+        ;;
+    status)
+        find_log_location
+        echo "Log directory: $LOG_DIR"
+        ls -la "$LOG_DIR"/*.log 2>/dev/null || echo "No logs yet"
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}"
+        exit 1
+        ;;
+esac
+
+exit 0

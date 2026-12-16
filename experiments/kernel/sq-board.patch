@@ -1,0 +1,31 @@
+diff --git a/kernel/arch/arm/boot/dts/rk3128-retro.dts b/kernel/arch/arm/boot/dts/rk3128-retro.dts
+index aebe674b3184d8bde9574f3520da9fe7cdf0bed6..d56a855fac3c725656daa51c722c294d059cd413 100755
+--- a/kernel/arch/arm/boot/dts/rk3128-retro.dts
++++ b/kernel/arch/arm/boot/dts/rk3128-retro.dts
+@@ -480,7 +480,7 @@
+ 
+ 	gpio-keys {
+ 		reset_key_pin: reset-key-pin {
+-			rockchip,pins = <0 RK_PB6 RK_FUNC_GPIO &pcfg_pull_up>;
++			rockchip,pins = <0 RK_PB6 RK_FUNC_GPIO &pcfg_pull_none>;
+ 		};
+ 	};
+ };
+diff --git a/kernel/arch/arm/configs/rk3128_brk01_defconfig b/kernel/arch/arm/configs/rk3128_brk01_defconfig
+index 40d35c1785104a9896b0273f99d28f64ecff4986..d31064c97b3d5ce118db6fc53401aee3f688b3fe 100644
+--- a/kernel/arch/arm/configs/rk3128_brk01_defconfig
++++ b/kernel/arch/arm/configs/rk3128_brk01_defconfig
+@@ -322,3 +322,13 @@ CONFIG_SQUASHFS_GZIP=y
+ CONFIG_ZSWAP=y
+ CONFIG_ZPOOL=y
+ CONFIG_ZBUD=y
++
++# Connectivity Expansion (Dynamic Modules)
++CONFIG_USB_RTL8152=m
++CONFIG_USB_NET_AX88179_178A=m
++CONFIG_USB_USBNET=m
++CONFIG_BT=m
++CONFIG_BT_HCIUSB=m
++CONFIG_CFG80211=m
++CONFIG_MAC80211=m
++CONFIG_USB_RTL8188EU=m

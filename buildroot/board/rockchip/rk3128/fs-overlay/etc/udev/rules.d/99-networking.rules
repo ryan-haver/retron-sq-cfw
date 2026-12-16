@@ -1,0 +1,26 @@
+# /etc/udev/rules.d/99-networking.rules
+# =====================================================================
+# RetroN SQ Custom Firmware: Automated USB Networking Hotplug Configuration
+# Target Environment: BusyBox / eudev (256MB RAM optimized)
+# =====================================================================
+# This configuration file monitors the Linux kernel's network device class 
+# for addition or removal events of USB network adapters (Ethernet/Wi-Fi). 
+# It triggers lightweight background DHCP processes without bloated daemons.
+
+# 1. USB Ethernet (eth0, eth1, etc.) Auto-Initialization on Plugin
+# Matches any network device starting with "eth" when added to the system bus.
+# Invokes 'ifup' to parse /etc/network/interfaces and request a DHCP lease.
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="eth*", RUN+="/sbin/ifup %k"
+
+# Fallback: If BusyBox 'ifupdown' applets are stripped from your build, 
+# uncomment the line below to invoke the udhcpc DHCP client daemon directly.
+# SUBSYSTEM=="net", ACTION=="add", KERNEL=="eth*", RUN+="/sbin/udhcpc -b -R -p /var/run/udhcpc.%k.pid -i %k"
+
+# 2. USB Wi-Fi (wlan0, wlan1, etc.) Auto-Initialization on Plugin
+# Triggers automated interface setup and launches wpa_supplicant if defined.
+SUBSYSTEM=="net", ACTION=="add", KERNEL=="wlan*", RUN+="/sbin/ifup %k"
+
+# 3. Graceful Network Interface Teardown on Hot-Unplug
+# Prevents dangling route sockets and stale process files when unplugging adapters.
+SUBSYSTEM=="net", ACTION=="remove", KERNEL=="eth*", RUN+="/sbin/ifdown %k"
+SUBSYSTEM=="net", ACTION=="remove", KERNEL=="wlan*", RUN+="/sbin/ifdown %k"

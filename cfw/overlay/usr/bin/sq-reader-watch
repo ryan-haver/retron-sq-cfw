@@ -1,0 +1,47 @@
+#!/bin/sh
+# On the SQ bench the internal GB Dumper appeared 152 seconds after boot.
+# Watch for its first partition once, without delaying or restarting the UI.
+set -u
+umask 077
+. /etc/retron-storage.sh
+RUN=/run/retron
+USB=/sys/bus/usb/devices
+pending() {
+    [ ! -e "$RUN/userdata.unmounted" ] && [ ! -e "$RUN/reader-late.log" ] &&
+        grep -qx 'No disk at the internal reader path' "$RUN/cartridge.log" 2>/dev/null
+}
+present() {
+    [ -d "$USB/3-1:1.1" ] &&
+        [ "$(cat "$USB/3-1/idVendor" 2>/dev/null)" = 2e24 ] &&
+        [ "$(cat "$USB/3-1/idProduct" 2>/dev/null)" = 888c ] &&
+        [ "$(cat "$USB/3-1:1.1/bInterfaceClass" 2>/dev/null)" = 08 ] || return 1
+    for part in "$SYS_BLOCK"/sd[a-z]1; do
+        case "$(readlink -f "$part")" in
+            /sys/devices/platform/101e0000.usb/usb3/3-1/3-1:1.1/*)
+                [ -b "$DEV/${part##*/}" ] && return 0 ;;
+        esac
+    done
+    return 1
+}
+archive_once() (
+    # Serialize with initial launch and Reset. Never send a key or signal.
+    exec 9>"$RUN/action.lock"
+    flock -n 9 || exit 75
+    pending && present && userdata_ready || exit 75
+    temp=$(mktemp "$RUN/.reader-XXXXXX") || exit 1
+    trap 'rm -f "$temp"' EXIT
+    /usr/bin/cartridge_mount.sh archive > /dev/null 2>"$temp" || :
+    mv -f "$temp" "$RUN/reader-late.log" || exit 1
+    /usr/bin/sq-report CART
+)
+left=60
+while [ "$left" -gt 0 ] && pending; do
+    if present; then
+        archive_once
+        result=$?
+        [ "$result" -eq 75 ] || exit "$result"
+    fi
+    sleep 5 || exit 1
+    left=$((left - 1))
+done
+exit 0

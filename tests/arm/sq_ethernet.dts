@@ -1,0 +1,54 @@
+/* Test-only generic DT for qemu-system-arm -M orangepi-pc. Never flash. */
+/dts-v1/;
+/ {
+    compatible = "linux,dummy-virt";
+    model = "SQ module test on QEMU";
+    #address-cells = <1>;
+    #size-cells = <1>;
+    interrupt-parent = <&gic>;
+    aliases { serial0 = &uart; };
+    chosen { stdout-path = "serial0:115200n8"; };
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a7"; reg = <0>; };
+    };
+    memory@40000000 { device_type = "memory"; reg = <0x40000000 0x40000000>; };
+    gic: interrupt-controller@1c81000 {
+        compatible = "arm,gic-400";
+        #interrupt-cells = <3>;
+        #address-cells = <0>;
+        interrupt-controller;
+        reg = <0x01c81000 0x1000>, <0x01c82000 0x2000>;
+    };
+    timer {
+        compatible = "arm,armv7-timer";
+        interrupts = <1 13 0xf08>, <1 14 0xf08>, <1 11 0xf08>, <1 10 0xf08>;
+    };
+    uart: serial@1c28000 {
+        compatible = "ns16550a";
+        reg = <0x01c28000 0x400>;
+        reg-shift = <2>;
+        reg-io-width = <4>;
+        interrupts = <0 0 4>;
+        clock-frequency = <24000000>;
+    };
+    usb@1c1a000 {
+        compatible = "generic-ehci";
+        reg = <0x01c1a000 0x100>;
+        interrupts = <0 72 4>;
+    };
+    /* Translate the SQ front-port node address onto QEMU's first OHCI.
+     * EHCI remains separate and provides a read-only root disk. */
+    bus@1c1a400 {
+        compatible = "simple-bus";
+        #address-cells = <1>;
+        #size-cells = <1>;
+        ranges = <0x10180000 0x01c1a400 0x400>;
+        usb@10180000 {
+            compatible = "generic-ohci";
+            reg = <0x10180000 0x100>;
+            interrupts = <0 73 4>;
+        };
+    };
+};

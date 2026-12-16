@@ -20,3 +20,72 @@ releases/**/*.img
 # Keep small system images in device/
 !device/rockchip/rockimg/*.img
 !device/rockchip/rk2818/rockimg/*.img
+
+# Ignore large untracked build outputs and extractions
+/buildroot/output/
+/retron-sq-stock-extracted/
+/tmp/
+/archive/
+/releases/
+/release_output/
+# Local network configuration for the separate RK3128 development overlay.
+/buildroot/board/rockchip/rk3128/fs-overlay/etc/wpa_supplicant.conf
+__pycache__/
+
+# Antigravity IDE and agent workspaces
+/.agent/
+/__pycache__/
+/node_modules/
+package-lock.json
+package.json
+
+# Scratch build caches and variants
+/buildroot/dl/
+/buildroot/retroarch-dirclean/
+/firmware-variants/
+/screenshots/
+
+# Compiled kernel/u-boot build outputs
+/kernel/arch/arm/kernel/asm-offsets.s
+/kernel/kernel/bounds.s
+/kernel/scripts/mod/devicetable-offsets.s
+
+# Local SQ status receiver configuration
+SQ-LIVE.TXT
+SQ-SSH.PUB
+
+# Keep private bench enrollment, recovery data and card reports local.
+/SQREPORT/
+/ROMS/
+/Roms/
+/retron-sq-bench/
+boot-????-*.txt
+userdata.ext2
+userdata.ext2.gz
+primary.gpt
+backup.gpt
+recovery.json
+id_ed25519
+id_ed25519.pub
+known_hosts
+
+# External host dependency for the optional PC >32 GB formatting route.
+/scripts/flash/fat32format.exe
+/boot logs/
+/local/
+/userdata-staging/
+/scratch/
+/firmware/
+/out/
+*.srm
+*.sav
+*.state
+*.state[0-9]*
+*.uf2
+*.pem
+*.key
+*.log
+*.pyc
+.env
+.env.*
+/.venv/

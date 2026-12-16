@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RetroN SQ CFW <cfw@retron-sq.local>
+Date: Wed, 25 Jun 2026 00:00:00 +0000
+Subject: [PATCH] gnulib: adjust to glibc 2.28 libio.h removal
+
+Glibc 2.28 removed the _IO_ftrylockfile macro from <stdio.h>.
+Use _IO_EOF_SEEN instead, which is still available. Also define
+_IO_IN_BACKUP if missing, as it was made private in glibc 2.28.
+
+This fixes the build error:
+  lib/fseterr.c:77:3: error: #error "Please port gnulib fseterr.c to
+  your platform!"
+
+Adapted from the equivalent m4 patch by Yann E. MORIN.
+
+---
+ lib/fseterr.c    | 2 +-
+ lib/stdio-impl.h | 6 ++++++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/lib/fseterr.c b/lib/fseterr.c
+index 1234567..abcdef0 100644
+--- a/lib/fseterr.c
++++ b/lib/fseterr.c
+@@ -29,7 +29,7 @@ fseterr (FILE *fp)
+   /* Most systems provide FILE as a struct and the necessary bitmask in
+      <stdio.h>, because they need it for implementing getc() and putc() as
+      fast macros.  */
+-#if defined _IO_ftrylockfile || __GNU_LIBRARY__ == 1 /* GNU libc, BeOS, Haiku, Linux libc5 */
++#if defined _IO_EOF_SEEN || __GNU_LIBRARY__ == 1 /* GNU libc, BeOS, Haiku, Linux libc5 */
+   fp->_flags |= _IO_ERR_SEEN;
+ #elif defined __sferror || defined __DragonFly__ /* FreeBSD, NetBSD, OpenBSD, DragonFly, Mac OS X, Cygwin */
+   fp_->_flags |= __SERR;
+diff --git a/lib/stdio-impl.h b/lib/stdio-impl.h
+index 1234567..abcdef0 100644
+--- a/lib/stdio-impl.h
++++ b/lib/stdio-impl.h
+@@ -18,6 +18,12 @@
+    the same implementation of stdio extension API, except that some fields
+    have different naming conventions, or their access requires some casts.  */
+ 
++/* Glibc 2.28 made _IO_IN_BACKUP private.  For now, work around this
++   problem by defining it ourselves.  FIXME: Do not rely on glibc
++   internals.  */
++#if !defined _IO_IN_BACKUP && defined _IO_EOF_SEEN
++# define _IO_IN_BACKUP 0x100
++#endif
+ 
+ /* BSD stdio derived implementations.  */
+ 
+-- 
+2.14.1
+

@@ -1,0 +1,39 @@
+# Set default behavior to automatic text conversion
+* text=auto eol=lf
+
+# Force Unix LF on scripts, Makefiles, Kconfig, device trees, and patches
+# This prevents Windows CRLF line endings from leaking into Docker compiler environments
+*.sh text eol=lf
+cfw/overlay/etc/init.d/* text eol=lf
+cfw/overlay/usr/bin/sq-* text eol=lf
+cfw/overlay/etc/fstab text eol=lf
+cfw/overlay/**/rules.d/*.rules text eol=lf
+cfw/overlay/lib/udev/libinput-device-group text eol=lf
+scripts/device/S50retroarch text eol=lf
+buildroot/configs/retron_sq_defconfig text eol=lf
+buildroot/board/rockchip/common/base/etc/inittab text eol=lf
+buildroot/board/rockchip/rk3128/fs-overlay/etc/input-event-daemon.conf text eol=lf
+buildroot/package/input-event-daemon/S99input-event-daemon text eol=lf
+buildroot/package/initscripts/init.d/rcK text eol=lf
+buildroot/board/rockchip/rk3128/fs-overlay/etc/init.d/* text eol=lf
+buildroot/board/rockchip/rk3128/fs-overlay/**/rules.d/*.rules text eol=lf
+*.mk text eol=lf
+*.hash text eol=lf
+*.its text eol=lf
+Makefile text eol=lf
+Kconfig text eol=lf
+*.cfg text eol=lf
+*.opt text eol=lf
+*.rmp text eol=lf
+*.patch text eol=lf
+*.dts text eol=lf
+*.dtsi text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf
+*.cs text eol=lf
+*.png binary
+*.jpg binary
+# Keep the original firmware scripts byte-stable on Windows.
+tests/arm/* text eol=lf
+controller/tests/arm/* text eol=lf

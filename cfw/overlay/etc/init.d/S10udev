@@ -1,0 +1,14 @@
+#!/bin/sh
+# Populate device nodes only. S21 owns userdata after udev has settled.
+case "$1" in
+    start)
+        printf '\000\000\000\000' > /proc/sys/kernel/hotplug || exit 1
+        /sbin/udevd --daemon --children-max=3 || exit 1
+        udevadm trigger --type=subsystems --action=add || exit 1
+        udevadm trigger --type=devices --action=add || exit 1
+        udevadm settle --timeout=30 ;;
+    stop)
+        udevadm control --stop-exec-queue
+        udevadm control --exit ;;
+    *) exit 2 ;;
+esac

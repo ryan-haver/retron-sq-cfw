@@ -1,0 +1,25 @@
+#!/bin/sh
+# Stock S50ui owns audio and the UI; check_dumper owns the serialized lifecycle.
+. "${RQ_ROOT:-}/etc/check_dumper.sh"
+case "$1" in
+  start)
+    # Retained stock controls; no forced EGL platform or context provider.
+    amixer cset name='Master Playback Volume' 99
+    amixer cset name='HDMI Playback Volume' 99
+    if [ "$(cat "$RQ_ROOT/sys/class/switch/h2w/state")" = 2 ]; then
+      amixer cset name='Playback Path' 'HP'
+    elif [ "$(cat "$RQ_ROOT/sys/class/drm/card0-HDMI-A-1/status")" = connected ]; then
+      amixer cset name='Playback Path' 'OFF'
+    else
+      amixer cset name='Playback Path' 'HP'
+    fi
+    "$RQ_ROOT/usr/bin/drm-hotplug.sh"
+    RunGame menu ;;
+  play)
+    [ "$#" -eq 3 ] || exit 2
+    case "$2" in vbam|mgba) ;; *) echo 'play requires vbam or mgba' >&2; exit 2;; esac
+    RunGame "$2" "$3" ;;
+  stop) KillGame ;;
+  restart|reset) ResetROM ;;
+  *) echo 'Usage: S50ui start|stop|reset|play {vbam|mgba} /userdata/rom/game.gb' >&2; exit 2 ;;
+esac

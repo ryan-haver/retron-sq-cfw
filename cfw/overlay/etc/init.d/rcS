@@ -1,0 +1,11 @@
+#!/bin/sh
+# All installed init scripts are executable. A failed UI must not suppress input.
+status=0
+for hook in /etc/init.d/S??*; do
+    [ -f "$hook" ] || continue
+    if ! "$hook" start; then
+        echo "Startup failed: $hook" >&2
+        status=1
+    fi
+done
+exit "$status"

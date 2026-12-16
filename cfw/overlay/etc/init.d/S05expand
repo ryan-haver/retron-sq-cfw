@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep the legacy init entrypoint so an overlay also replaces older copies.
+# S21 checks the optional one-use universal image after verifying userdata.
+case "$1" in
+    start|stop) exit 0 ;;
+    *) echo "Usage: $0 {start|stop}" >&2; exit 1 ;;
+esac

@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 
 CONNECTOR_FILE=/tmp/drm_connector.cfg
 MODE_FILE=/tmp/drm_mode.cfg
@@ -77,9 +77,8 @@ drm_get_properties()
 	ID=$1
 	shift
 
-	typeset -u PROP
 	while true;do
-		PROP=$1
+		PROP=$(echo "$1" | tr 'a-z' 'A-Z')
 		shift
 
 		case $PROP in
@@ -119,7 +118,7 @@ drm_id_from_option()
 				|| continue
 		fi
 
-		[ $id == $VAL ] && echo $id && return
+		[ "$id" = "$VAL" ] && echo "$id" && return
 
 		drm_get_properties $id TYPE|grep -iwq "$VAL" && \
 			echo $id && return
@@ -204,14 +203,13 @@ alsa_get_properties()
 	ID=$1
 	shift
 
-	typeset -u PROP
 	while true;do
-		PROP=$1
+		PROP=$(echo "$1" | tr 'a-z' 'A-Z')
 		shift
 
 		case $PROP in
 			NAME)
-				VAL=plughw:${ID//_/,}
+				VAL=plughw:$(echo "$ID" | tr '_' ',')
 				echo -n $VAL
 				;;
 			*)
@@ -240,7 +238,7 @@ alsa_id_from_option()
 	VAL=$1
 
 	for id in $ALSA_PLAYBACKS;do
-		[ $id == $VAL ] && echo $id && return
+		[ "$id" = "$VAL" ] && echo "$id" && return
 
 		alsa_get_properties $id NAME|grep -iq "$VAL" \
 			&& echo $id && return

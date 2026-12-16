@@ -38,6 +38,9 @@ scm_version()
 		cat .scmversion
 		return
 	fi
+
+	# Bypass Git checks entirely to prevent slow compilation scans on Windows Docker mounts
+	return
 	if test "$1" = "--short"; then
 		short=true
 	fi

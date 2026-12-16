@@ -99,16 +99,59 @@ function CheckROM(){
 }
 
 
+function SyncSaveToCartridge(){
+	if [ -f "/tmp/rom.txt" ]; then
+		source "/tmp/rom.txt"
+		if [ -n "$PREROM" ] && [ -f "$PREROM" ] && [ -d "${DUMPER_PATH}" ]; then
+			local rom_name=$(basename "$PREROM")
+			local save_name="${rom_name%.*}.sav"
+			local srm_name="${rom_name%.*}.srm"
+			local rom_dir=$(dirname "$PREROM")
+			
+			local sd_srm="$rom_dir/$srm_name"
+			local cart_sav="${DUMPER_PATH}$save_name"
+			
+			if [ -f "$sd_srm" ]; then
+				echo "Graceful Sync: Writing save back to cartridge: $sd_srm -> $cart_sav" > /dev/console
+				/bin/cp "$sd_srm" "$cart_sav"
+				/bin/sync
+			fi
+		fi
+	fi
+}
+
+
 function KillGame(){
-	killall retroarch
+	if pidof "retroarch" > /dev/null; then
+		killall retroarch
+		local count=0
+		while pidof "retroarch" > /dev/null && [ $count -lt 20 ]; do
+			sleep 0.1
+			count=$((count + 1))
+		done
+		if pidof "retroarch" > /dev/null; then
+			killall -9 retroarch
+		fi
+	fi
+	SyncSaveToCartridge
 	/bin/sync
 }
 
 function ResetROM(){
 	if pidof "retroarch" > /dev/null; then
 		echo "kill retroarch" > /dev/console
-		/usr/bin/killall -9 retroarch
+		killall retroarch
+		local count=0
+		while pidof "retroarch" > /dev/null && [ $count -lt 20 ]; do
+			sleep 0.1
+			count=$((count + 1))
+		done
+		if pidof "retroarch" > /dev/null; then
+			/usr/bin/killall -9 retroarch
+		fi
 	fi
+	SyncSaveToCartridge
+	
 	result=$(CheckROM)
 	if [[ "x$result" == "x" ]]; then
 		echo "No cartridge in USB, launching menu" > /dev/console

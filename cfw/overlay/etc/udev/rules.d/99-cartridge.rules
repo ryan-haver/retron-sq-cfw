@@ -1,0 +1,2 @@
+# The UI probes only the internal cartridge interface on start and reset.
+# A generic block arrival or removal must never change another device's mount.

@@ -1,0 +1,8 @@
+gpsp_drc = "disabled"
+gpsp_bios = "auto"
+gpsp_boot_mode = "game"
+gpsp_save_method = "libretro"
+gpsp_frameskip = "disabled"
+gpsp_frameskip_threshold = "33"
+gpsp_color_correction = "disabled"
+gpsp_frame_mixing = "disabled"

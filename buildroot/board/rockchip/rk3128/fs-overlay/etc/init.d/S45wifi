@@ -1,0 +1,166 @@
+#!/bin/sh
+# =====================================================================
+# S45wifi - Persistent Wi-Fi Credentials & Daemon Lifecycle Manager
+# Target System: RetroN SQ (RK3128, 256MB RAM)
+# Handles ro-to-rw bind-mount bridging for wpa_supplicant.conf
+# =====================================================================
+
+DESC="Wi-Fi Persistence and Daemon Manager"
+WPA_CONF_TEMPLATE="/etc/wpa_supplicant/wpa_supplicant.conf"
+PERSIST_DIR="/userdata/system"
+PERSIST_CONF="${PERSIST_DIR}/wpa_supplicant.conf"
+WPA_PID_FILE="/run/wpa_supplicant.pid"
+
+# Color declarations for boot logging
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+RED='\033[0;31m'
+NC='\033[0m'
+
+log_msg() {
+    echo -e "${GREEN}[ S45wifi ]${NC} $1"
+}
+
+log_warn() {
+    echo -e "${YELLOW}[ S45wifi ] WARNING:${NC} $1"
+}
+
+log_err() {
+    echo -e "${RED}[ S45wifi ] ERROR:${NC} $1"
+}
+
+is_wifi_present() {
+    # Scan sysfs network classes for any wireless interface (wlan*)
+    for dev in /sys/class/net/wlan*; do
+        if [ -d "$dev" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+start() {
+    log_msg "Initializing persistent Wi-Fi storage bridging..."
+
+    # 1. Verify that the writable /userdata partition is mounted
+    if ! mountpoint -q /userdata; then
+        log_err "/userdata is not mounted. Bypassing persistent credentials storage!"
+        # Fall back to launching with read-only defaults if wireless is available
+        if is_wifi_present; then
+            log_warn "Wireless device detected. Launching wpa_supplicant using read-only default config."
+            start-stop-daemon -S -q -b -p "$WPA_PID_FILE" -m --exec /usr/sbin/wpa_supplicant -- -s -i wlan0 -c "$WPA_CONF_TEMPLATE" -D nl80211,wext
+        fi
+        return 1
+    fi
+
+    # 2. Guarantee directory structure exists on writable flash
+    mkdir -p "$PERSIST_DIR"
+
+    # 3. If no persistent wpa_supplicant.conf exists, migrate the template from SquashFS
+    if [ ! -f "$PERSIST_CONF" ]; then
+        log_msg "First-run setup: Migrating system configuration template to /userdata..."
+        if [ -f "$WPA_CONF_TEMPLATE" ]; then
+            cp "$WPA_CONF_TEMPLATE" "$PERSIST_CONF"
+            chmod 600 "$PERSIST_CONF"
+        else
+            # Create a fallback blank template if none exists
+            cat << 'EOF' > "$PERSIST_CONF"
+ctrl_interface=/var/run/wpa_supplicant
+ctrl_interface_group=0
+update_config=1
+ap_scan=1
+bgscan="simple:30:-70:300"
+EOF
+            chmod 600 "$PERSIST_CONF"
+        fi
+    fi
+
+    # 4. Bind-mount the writable file over the read-only template node
+    # This redirects all read/write operations seamlessly to user storage
+    log_msg "Bridging /etc/wpa_supplicant/wpa_supplicant.conf -> $PERSIST_CONF..."
+    mount -o bind "$PERSIST_CONF" "$WPA_CONF_TEMPLATE"
+    if [ $? -ne 0 ]; then
+        log_err "Failed to establish bind mount override!"
+        return 1
+    fi
+
+    # 5. Check if wireless hardware is actually connected
+    if ! is_wifi_present; then
+        log_msg "No USB Wi-Fi dongle detected. wpa_supplicant will defer to hotplug rules."
+        return 0
+    fi
+
+    # 6. Initialize wpa_supplicant daemon
+    log_msg "USB Wi-Fi hardware detected. Spawning background wpa_supplicant daemon..."
+    
+    # Clean up stale sockets/PIDs
+    rm -f "$WPA_PID_FILE"
+    rm -rf /var/run/wpa_supplicant/wlan0
+
+    # Launch daemon in background with standard drivers (nl80211 with Wext fallback)
+    start-stop-daemon -S -q -b -p "$WPA_PID_FILE" -m --exec /usr/sbin/wpa_supplicant -- -s -i wlan0 -c "$WPA_CONF_TEMPLATE" -D nl80211,wext
+    
+    if [ $? -eq 0 ]; then
+        log_msg "Daemon successfully launched."
+    else
+        log_err "Failed to start wpa_supplicant!"
+    fi
+}
+
+stop() {
+    log_msg "Shutting down Wi-Fi services..."
+    
+    if [ -f "$WPA_PID_FILE" ]; then
+        start-stop-daemon -K -q -p "$WPA_PID_FILE"
+        rm -f "$WPA_PID_FILE"
+    fi
+
+    # Release the file bind-mount safely to avoid SquashFS lease faults
+    if mount | grep -q "$WPA_CONF_TEMPLATE"; then
+        log_msg "Unmounting persistent config bridge..."
+        umount -l "$WPA_CONF_TEMPLATE"
+    fi
+}
+
+status() {
+    if is_wifi_present; then
+        echo "Wi-Fi Hardware: PRESENT"
+    else
+        echo "Wi-Fi Hardware: ABSENT"
+    fi
+
+    if mount | grep -q "$WPA_CONF_TEMPLATE"; then
+        echo "Persistence Bridge: ACTIVE"
+    else
+        echo "Persistence Bridge: INACTIVE"
+    fi
+
+    if [ -f "$WPA_PID_FILE" ] && kill -0 "$(cat "$WPA_PID_FILE")" 2>/dev/null; then
+        echo "wpa_supplicant: RUNNING (PID $(cat "$WPA_PID_FILE"))"
+    else
+        echo "wpa_supplicant: STOPPED"
+    fi
+}
+
+case "$1" in
+    start)
+        start
+        ;;
+    stop)
+        stop
+        ;;
+    restart)
+        stop
+        sleep 1
+        start
+        ;;
+    status)
+        status
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,46 @@
+#!/bin/sh
+# One verified kernel backup from the active SQ system card. Never opens
+# the whole disk, a cartridge, raw memory, eFuses or another flash device.
+set -u
+umask 077
+. /etc/retron-storage.sh
+dir=$USERDATA/SQREPORT
+path=$dir/SQBOOT.IMG
+source=$DEV/mmcblk0p3
+expected=$(cat /etc/sq-boot.sha256) || exit 1
+case "$expected" in ''|*[!0-9a-f]*) exit 1 ;; esac
+[ "${#expected}" -eq 64 ] || exit 1
+ready() {
+    userdata_ready && [ -d "$dir" ] && [ ! -L "$dir" ] &&
+        [ "$(readlink -f "$dir")" = "$dir" ] &&
+        [ -f "$dir/FORMAT.TXT" ] && [ ! -L "$dir/FORMAT.TXT" ] &&
+        [ "$(head -c 64 "$dir/FORMAT.TXT")" = 'RetroN SQ reports v1' ] &&
+        [ "$(block_id mmcblk0p5)" = 179:5 ] && [ "$(block_id mmcblk0p3)" = 179:3 ] &&
+        [ "$(cat "$SYS_BLOCK/mmcblk0p3/start")" = 22528 ] &&
+        [ "$(cat "$SYS_BLOCK/mmcblk0p3/size")" = 16384 ] &&
+        [ "$(cat "$SYS_BLOCK/mmcblk0p3/partition")" = 3 ] &&
+        grep -qx 'PARTNAME=boot' "$SYS_BLOCK/mmcblk0p3/uevent" &&
+        awk '$3=="179:3" {bad=1} END {exit bad || !NR}' "$MOUNTINFO"
+}
+valid() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c %s "$1")" = 8388608 ] || return 1
+    result=$(sha256sum < "$1") || return 1
+    [ "${result%% *}" = "$expected" ]
+}
+ready || { echo 'Boot partition or report destination unavailable.'; exit 1; }
+exec 7>/run/retron/boot-copy.lock
+flock -n 7 || exit 1
+if [ -e "$path" ] || [ -L "$path" ]; then
+    valid "$path" || { echo 'Existing boot copy differs. Left untouched.'; exit 1; }
+    echo "Existing SQBOOT.IMG verified $expected"
+    exit 0
+fi
+df -Pk "$USERDATA" | awk 'END {exit !($4 ~ /^[0-9]+$/ && $4 >= 25600)}' ||
+    { echo 'Insufficient space for the 8 MiB kernel backup and save reserve.'; exit 1; }
+tmp=$(mktemp "$dir/.kernel-XXXXXX") || exit 1
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+head -c 8388608 "$source" > "$tmp" && valid "$tmp" && ready ||
+    { echo 'SD boot partition read or stock SHA-256 check failed.'; exit 1; }
+ln "$tmp" "$path" && sync && valid "$path" || exit 1
+echo "Saved SQBOOT.IMG 8388608 bytes $expected"

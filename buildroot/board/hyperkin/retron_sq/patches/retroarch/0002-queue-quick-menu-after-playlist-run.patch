@@ -1,0 +1,26 @@
+retroarch: restore Quick Menu input after running History content on SQ
+
+The SQ uses the dynamic-core RGUI frontend. After a successful playlist
+launch, queue the same Quick Menu transition as a file browser launch.
+Preserve the playlist stack for Back and Close Content. Keep the existing
+failure, static and Cocoa Touch paths intact.
+
+--- a/tasks/task_content.c
++++ b/tasks/task_content.c
+@@ -2116,8 +2116,16 @@
+ #ifdef HAVE_COCOATOUCH
+    /* This seems to be needed for iOS for some reason
+     * to show the quick menu after the menu is shown */
+    menu_driver_ctl(RARCH_MENU_CTL_SET_PENDING_QUICK_MENU, NULL);
++#elif defined(HAVE_DYNAMIC)
++   /* RGUI must rebuild its input list after a playlist launch. Keep the
++    * entry on the stack so Close Content returns to the same playlist. */
++   {
++      bool flush_menu = false;
++      menu_driver_ctl(RARCH_MENU_CTL_SET_PENDING_QUICK_MENU, &flush_menu);
++      RARCH_LOG("[Menu]: SQ playlist Quick Menu queued.\n");
++   }
+ #endif
+ 
+ #ifndef HAVE_DYNAMIC
+    /* No dynamic core loading support: if we reach

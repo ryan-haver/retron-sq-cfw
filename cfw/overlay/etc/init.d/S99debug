@@ -1,0 +1,19 @@
+#!/bin/sh
+[ "$1" = start ] || exit 0
+{
+    date
+    ps
+    cat /proc/mounts
+    dmesg | grep -iE 'error|fail|panic|oops' | tail -30
+} > /run/boot-debug.log 2>&1
+(
+    /usr/bin/sq-report READY
+    if [ -x /usr/bin/sq-boot-copy ]; then
+        /usr/bin/sq-boot-copy > /run/retron/boot-copy.log 2>&1 ||
+            echo 'Kernel backup unavailable.' >> /run/retron/boot-copy.log
+    fi
+    sleep 25
+    /usr/bin/sq-report LATE
+    if [ -x /usr/bin/sq-reader-watch ]; then /usr/bin/sq-reader-watch; fi
+) </dev/null >/dev/null 2>&1 &
+exit 0

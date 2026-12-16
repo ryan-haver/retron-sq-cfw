@@ -1,0 +1,23 @@
+glibc 2.26: avoid a make restart loop in stdio-common
+
+Adapt the fixes for glibc BZ 31330 (H.J. Lu, commit 3d443b8d6a5e)
+and BZ 29564 (Sergei Trofimovich) to this SDK. Only the compiled
+objects need the generated compatibility header. The .d files are
+makefile inputs, so including them in that rule can continually restart
+make 4.4. Keep -r separate from the preceding MAKEFLAGS option.
+
+--- a/sysdeps/gnu/Makefile
++++ b/sysdeps/gnu/Makefile
+@@ -55,5 +55,4 @@
+ 
+-# This will force the generation above to happy if need be.
+-$(foreach o,$(object-suffixes) $(object-suffixes:=.d),\
+-	  $(objpfx)errlist$o): $(objpfx)errlist-compat.h
++# Generate the header before compiling errlist, without rebuilding .d inputs.
++$(addprefix $(objpfx)errlist,$(object-suffixes)): $(objpfx)errlist-compat.h
+ endif
+--- a/Makerules
++++ b/Makerules
+@@ -874 +874 @@
+-MAKEFLAGS := $(MAKEFLAGS)r
++MAKEFLAGS := $(MAKEFLAGS) -r

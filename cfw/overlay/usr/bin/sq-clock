@@ -1,0 +1,101 @@
+#!/bin/sh
+# Only S21 runs this, before the launcher. No RTC write or network requests.
+set -u
+umask 077
+run=/run/retron
+rtc=/sys/class/rtc/rtc0
+build=/etc/sq-build
+log=$run/clock.log
+
+epoch() {
+    case "$1" in ''|*[!0-9]*|0?*|???????????*) return 1 ;; esac
+    [ "$1" -le 2147483647 ] 2>/dev/null
+}
+
+usable() {
+    # Leave headroom for the 32-bit clock rather than wrapping in 2038.
+    epoch "$1" && [ "$1" -ge 1577836800 ] && [ "$1" -lt 2145916799 ]
+}
+
+advance() {
+    before=$(date -u +%s) || return 1
+    epoch "$before" && usable "$1" && [ "$before" -lt "$1" ] || return 1
+    date -u -s "@$1" >/dev/null || return 1
+    # BusyBox date can return success after a failed set.
+    after=$(date -u +%s) || return 1
+    epoch "$after" && [ "$after" -ge "$1" ] && [ "$after" -le $(($1+5)) ]
+}
+
+regular() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %h "$1")" = 1 ]
+}
+
+previous() (
+    # Reuse the last boot's report timestamps without additional card writes.
+    . /etc/retron-storage.sh
+    userdata_ready || exit 1
+    dir=$USERDATA/SQREPORT
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ "$(readlink -f "$dir")" = "$dir" ] || exit 1
+    regular "$dir/FORMAT.TXT" && [ "$(stat -c %s "$dir/FORMAT.TXT")" = 21 ] &&
+        [ "$(cat "$dir/FORMAT.TXT")" = 'RetroN SQ reports v1' ] || exit 1
+    regular "$dir/COUNT.TXT" && [ "$(stat -c %s "$dir/COUNT.TXT")" -le 10 ] || exit 1
+    boot=$(cat "$dir/COUNT.TXT") || exit 1
+    case "$boot" in ''|*[!0-9]*|0*|??????????*) exit 1 ;; esac
+    newest=0
+    for phase in START READY LATE CART RESET FAULT EXIT; do
+        file=$dir/B$((boot%4))$phase.TXT
+        regular "$file" && [ "$(stat -c %s "$file")" -le 127000 ] || continue
+        [ "$(head -n 3 "$file")" = "$(printf 'RetroN SQ report v1\nboot=%s\nphase=%s' "$boot" "$phase")" ] &&
+            [ "$(tail -n 1 "$file")" = '[end]' ] || continue
+        stamp=$(stat -c %Y "$file") || continue
+        usable "$stamp" && [ "$stamp" -gt "$newest" ] && newest=$stamp
+    done
+    [ "$newest" -gt 0 ] && printf '%s\n' "$newest"
+)
+
+case "${1:-}" in
+    start)
+        # Capture the kernel time before mounting userdata.
+        [ ! -e "$log" ] && [ ! -L "$log" ] || exit 0
+        now=$(date -u +%s) && epoch "$now" || exit 1
+        stamp=$(stat -c %Y "$build") || stamp=unknown
+        source=kernel
+        if [ "$now" -lt 31536000 ]; then
+            source='unset'
+            if usable "$stamp" && advance "$stamp"; then source=build; fi
+        fi
+        tmp=$(mktemp "$run/.clock-XXXXXX") || exit 1
+        {
+            printf 'clock_boot_unix=%s\nclock_source=%s\n' "$now" "$source"
+            if usable "$stamp"; then printf 'clock_build_unix=%s\n' "$stamp"; fi
+            if [ -d "$rtc" ]; then
+                echo 'rtc0=present'
+                if [ -r "$rtc/hctosys" ]; then
+                    head -c 4 "$rtc/hctosys" | grep -x '[01]' | sed 's/^/rtc0_hctosys=/'
+                fi
+                if [ -r "$rtc/name" ]; then
+                    head -c 64 "$rtc/name" | awk 'NR==1 && length($1)<=32 && $1~/^[a-zA-Z0-9_.-]+$/ {
+                        print "rtc0_driver=" $1
+                    }'
+                fi
+            else
+                echo 'rtc0=absent'
+            fi
+        } > "$tmp" && mv -f "$tmp" "$log"
+        ;;
+    resume)
+        # Only before the first report advances the boot counter.
+        regular "$log" && grep -qx 'clock_source=build' "$log" &&
+            [ ! -e "$run/report.number" ] || exit 0
+        last=$(previous) || exit 0
+        now=$(date -u +%s) && epoch "$now" || exit 1
+        [ "$last" -ge "$now" ] || exit 0
+        if advance "$((last+1))"; then
+            printf 'clock_resumed_from=%s\n' "$last" >> "$log"
+        else
+            echo 'clock_resume_failed=1' >> "$log"
+            exit 1
+        fi
+        ;;
+    *) exit 2 ;;
+esac

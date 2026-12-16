@@ -1,0 +1,35 @@
+Free all three tile cache pairs when closing Snes9x 2005 on the SQ.
+The 8-bit planes cost 1024 * (128 + 1) bytes per launch. Also release
+the temporary title string and handle a partially initialized ROM, whose
+pointer has not yet advanced past the 32 KiB prefix.
+
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -301,6 +301,7 @@
+ void S9xDeinitMemory(void)
+ {
+    int t;
++   Safe(NULL);
+    if (Memory.RAM)
+    {
+       free(Memory.RAM);
+@@ -318,7 +319,9 @@
+    }
+    if (Memory.ROM)
+    {
+-      Memory.ROM -= 0x8000;
++      if (Memory.FillRAM)
++         Memory.ROM = Memory.FillRAM;
++      Memory.FillRAM = NULL;
+ #ifdef DS2_RAM
+       AlignedFree(ROM, PtrAdj.ROM);
+ #else
+@@ -333,7 +336,7 @@
+       Memory.BSRAM = NULL;
+    }
+ 
+-   for (t = 0; t < 2; t++)
++   for (t = TILE_2BIT; t <= TILE_8BIT; t++)
+    {
+       if (IPPU.TileCache[t])
+       {

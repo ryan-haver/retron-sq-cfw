@@ -1,0 +1,63 @@
+# =====================================================================
+# Buildroot Configuration Fragment (.config / defconfig fragment)
+# Target: Hyperkin RetroN Sq (Rockchip RK3128, Cortex-A7, 256MB RAM)
+# v3.8.48 Custom Firmware Architecture Setup
+# =====================================================================
+
+# 1. Hardware Architecture & Toolchain Floating-Point Optimization
+BR2_arm=y
+BR2_cortex_a7=y
+BR2_ARM_FPU_NEON_VFPV4=y
+BR2_ARM_EABIHF=y
+BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
+BR2_KERNEL_HEADERS_4_4=y
+BR2_GCC_VERSION_6_X=y
+BR2_TOOLCHAIN_BUILDROOT_CXX=y
+BR2_PACKAGE_OVERRIDE_FILE="board/hyperkin/retron_sq/host.mk"
+BR2_GLOBAL_PATCH_DIR="board/hyperkin/retron_sq/patches"
+
+# 2. System Permissions & Static Device Nodes Map
+# Points to our custom static POSIX node permission table
+BR2_ROOTFS_DEVICE_TABLE="board/hyperkin/retron_sq/device_table.txt"
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+
+# 3. Build against this SDK's Mesa headers. The image keeps the stock Mali libraries.
+# BR2_PACKAGE_WESTON is not set
+# BR2_PACKAGE_WAYLAND is not set
+BR2_PACKAGE_LIBDRM=y
+BR2_PACKAGE_MESA3D=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_SWRAST=y
+BR2_PACKAGE_MESA3D_OPENGL_EGL=y
+BR2_PACKAGE_MESA3D_OPENGL_ES=y
+
+# 4. Hardware Input & Dynamic Hotplug Management
+BR2_PACKAGE_EUDEV=y
+BR2_PACKAGE_EUDEV_RULES_GEN=y
+BR2_PACKAGE_LIBINPUT=y
+BR2_PACKAGE_INOTIFY_TOOLS=y
+
+# 5. Core Emulation Stack Dependencies
+BR2_PACKAGE_RETROARCH=y
+BR2_PACKAGE_ALSA_LIB=y
+BR2_PACKAGE_LIBRETRO_GPSP=y
+BR2_PACKAGE_LIBRETRO_GAMBATTE=y
+BR2_PACKAGE_LIBRETRO_FCEUMM=y
+BR2_PACKAGE_LIBRETRO_SNES9X2005=y
+
+# 6. Networking & Wireless Connectivity Suite
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y
+BR2_PACKAGE_BLUEZ5_UTILS=y
+BR2_PACKAGE_BLUEZ5_UTILS_CLIENT=y
+
+# 7. Kernel-compatible filesystem settings
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_GZIP=y
+
+# 8. Compiler Performance & Multithreading (Max CPU/RAM Utilization)
+# Use all available CPU cores natively (0 = Auto nproc)
+BR2_JLEVEL=0
+# Enable compiler caching to prevent recompiling unchanged C/C++ objects on subsequent runs
+BR2_CCACHE=y
+BR2_CCACHE_INITIAL_SETUP="--max-size=5G"

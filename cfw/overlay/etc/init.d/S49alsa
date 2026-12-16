@@ -1,0 +1,9 @@
+#!/bin/sh
+. /etc/retron-storage.sh
+case "$1" in
+    start)
+        userdata_ready && [ -f "$USERDATA/asound.state" ] && [ ! -L "$USERDATA/asound.state" ] || exit 1
+        alsactl restore -f "$USERDATA/asound.state" ;;
+    stop) : ;;
+    *) exit 2 ;;
+esac

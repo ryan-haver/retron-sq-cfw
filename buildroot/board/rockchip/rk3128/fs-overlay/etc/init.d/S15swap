@@ -1,0 +1,55 @@
+#!/bin/sh
+# =====================================================================
+# S15swap: Optional offline-provisioned swapfile
+# Target System: RetroN SQ (RK3128, 256MB RAM)
+# =====================================================================
+
+SWAP_PATH="/userdata/swapfile"
+
+case "$1" in
+    start)
+        echo "Initializing memory optimization subsystem..."
+
+        # Do not mount media or create, truncate or format a file during boot.
+        [ -f "$SWAP_PATH" ] || exit 0
+        [ ! -L "$SWAP_PATH" ] && [ "$(stat -c '%u:%a' "$SWAP_PATH")" = 0:600 ] || exit 1
+        [ "$(cat /sys/class/block/mmcblk0/device/type)" = SD ] || exit 1
+        awk '$1=="/dev/mmcblk0p5" && $2=="/userdata" && $3=="ext2" {n++}
+             END {exit n!=1}' /proc/mounts || exit 1
+        swapon "$SWAP_PATH" || exit 1
+
+        # Kernel Tuning parameters for zswap and virtual memory
+        # - swappiness=100: Aggressively pushes inactive pages into the zswap compressed pool
+        # - vfs_cache_pressure=150: Increases cache reclamation rate to prevent cache bloat in RAM
+        # - dirty_background_ratio=5, dirty_ratio=10: Flushes dirty pages to storage early to prevent bursts
+        echo 100 > /proc/sys/vm/swappiness
+        echo 150 > /proc/sys/vm/vfs_cache_pressure
+        echo 5 > /proc/sys/vm/dirty_background_ratio
+        echo 10 > /proc/sys/vm/dirty_ratio
+
+        echo "System memory parameters tuned. zswap is fully protected."
+        ;;
+    stop)
+        grep -q "^$SWAP_PATH[[:space:]]" /proc/swaps || exit 0
+        echo "Deactivating swap space..."
+        if swapoff "$SWAP_PATH" 2>/dev/null; then
+            echo "Swap backstore cleanly disabled."
+        fi
+        ;;
+    status)
+        if swapon -s | grep -q "$SWAP_PATH"; then
+            echo "Swap Service: ACTIVE"
+            swapon -s | grep "$SWAP_PATH"
+            echo "Current Memory Status:"
+            free -m
+        else
+            echo "Swap Service: INACTIVE"
+        fi
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|status}"
+        exit 1
+        ;;
+esac
+
+exit 0

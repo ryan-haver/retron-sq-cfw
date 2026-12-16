@@ -18,7 +18,7 @@ define LIBRETRO_VBAM_BUILD_CMDS
         CFLAGS="$(TARGET_CFLAGS)" CXXFLAGS="$(TARGET_CXXFLAGS)" \
                LDFLAGS="$(TARGET_LDFLAGS)" \
                $(MAKE) -C $(@D)/src/libretro -f Makefile \
-               CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" LD="$(TARGET_CC)" \
+               CC="$(TARGET_CC)" CXX="$(TARGET_CXX)" LD="$(TARGET_CXX)" \
                RANLIB="$(TARGET_RANLIB)" AR="$(TARGET_AR)" \
                platform="$(LIBRETRO_PLATFORM)"
 endef

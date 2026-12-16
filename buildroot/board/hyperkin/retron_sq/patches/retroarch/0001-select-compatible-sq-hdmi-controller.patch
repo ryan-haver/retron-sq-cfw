@@ -1,0 +1,107 @@
+retroarch: use the advertised single HDMI route on the RetroN SQ
+
+The RK3128 can start with a connected HDMI-A display and no encoder
+assigned. Preserve active routes. For an unassigned route validate both
+the connector's encoder list and the encoder's possible CRTCs. Stop
+cleanly if the kernel cannot supply the CRTC or the initial framebuffer.
+
+--- a/gfx/common/drm_common.c
++++ b/gfx/common/drm_common.c
+@@ -127,6 +127,40 @@
+    return refresh_rate;
+ }
+ 
++/* On a cold RK3128 boot the connector can have valid modes but no active
++ * encoder. Only use an advertised route on a single-output board. The
++ * possible_crtcs mask uses the resource index, not the CRTC object ID. */
++static bool sq_hdmi_route(drmModeEncoder *encoder)
++{
++   int i;
++   uint32_t crtc;
++
++   if (g_drm_resources->count_connectors != 1 ||
++       g_drm_resources->count_crtcs != 1 ||
++       !g_drm_resources->crtcs ||
++       g_drm_connector->connection != DRM_MODE_CONNECTED ||
++       g_drm_connector->connector_type != DRM_MODE_CONNECTOR_HDMIA ||
++       g_drm_connector->count_modes < 1 || !g_drm_connector->encoders ||
++       !encoder->encoder_id || !(encoder->possible_crtcs & 1))
++      return false;
++
++   crtc = g_drm_resources->crtcs[0];
++   if (!crtc || (encoder->crtc_id && encoder->crtc_id != crtc))
++      return false;
++
++   for (i = 0; i < g_drm_connector->count_encoders; i++)
++      if (g_drm_connector->encoders[i] == encoder->encoder_id)
++      {
++         /* Local copy returned by libdrm. The actual modeset comes later. */
++         encoder->crtc_id = crtc;
++         RARCH_LOG("[DRM]: SQ HDMI route: connector %u, encoder %u, CRTC %u.\n",
++               g_drm_connector->connector_id, encoder->encoder_id, crtc);
++         return true;
++      }
++
++   return false;
++}
++
+ bool drm_get_encoder(int fd)
+ {
+    unsigned i;
+@@ -138,7 +172,12 @@
+       if (!g_drm_encoder)
+          continue;
+ 
+-      if (g_drm_encoder->encoder_id == g_drm_connector->encoder_id)
++      if (g_drm_encoder->encoder_id == g_drm_connector->encoder_id &&
++          g_drm_encoder->crtc_id)
++         break;
++      if ((!g_drm_connector->encoder_id ||
++           g_drm_connector->encoder_id == g_drm_encoder->encoder_id) &&
++          sq_hdmi_route(g_drm_encoder))
+          break;
+ 
+       drmModeFreeEncoder(g_drm_encoder);
+--- a/gfx/drivers_context/drm_ctx.c
++++ b/gfx/drivers_context/drm_ctx.c
+@@ -737,6 +737,8 @@
+    }
+ 
+    fd = drm->fd;
++   /* Make master acquisition and error cleanup use the opened card. */
++   g_drm_fd = fd;
+ 
+    if (!drm_get_resources(fd))
+       goto nextgpu;
+@@ -748,6 +750,8 @@
+       goto nextgpu;
+ 
+    drm_setup(fd);
++   if (!g_orig_crtc)
++      goto nextgpu;
+ 
+    /* Choose the optimal video mode for get_video_size():
+      - video mode issued by switchres through the CRT module
+@@ -792,8 +796,6 @@
+    g_drm_fds.events               = POLLIN;
+    g_drm_evctx.version            = DRM_EVENT_CONTEXT_VERSION;
+    g_drm_evctx.page_flip_handler  = drm_flip_handler;
+-
+-   g_drm_fd                       = fd;
+ 
+    video_driver_display_type_set(RARCH_DISPLAY_KMS);
+    
+@@ -921,9 +923,13 @@
+ #endif
+ 
+    drm->bo   = gbm_surface_lock_front_buffer(drm->gbm_surface);
++   if (!drm->bo)
++      goto error;
+ 
+    if (!(fb = (struct drm_fb*)gbm_bo_get_user_data(drm->bo)))
+       fb     = drm_fb_get_from_bo(drm->bo);
++   if (!fb)
++      goto error;
+ 
+    if ((ret  = drmModeSetCrtc(g_drm_fd,
+          g_crtc_id, fb->fb_id, 0, 0, &g_connector_id, 1, g_drm_mode)) < 0)

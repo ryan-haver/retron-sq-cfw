@@ -1,7 +1,7 @@
-#!/bin/bash
+#!/bin/sh
 
-source /usr/bin/av_helper.sh
-source /etc/check_dumper.sh
+. /usr/bin/av_helper.sh
+. /etc/check_dumper.sh
 PREFERED_CONNECTORS="hdmi internal"
 PREFERED_MODES="1280x720 1024x 1280x1024 800x600 1920x1080 [0-9]"
 CONNECTOR_ID=
@@ -50,8 +50,8 @@ alsa_set_playback $PLAYBACK_NAME
 
 /usr/bin/volctrl.sh
 
-if [ `cat /sys/class/switch/h2w/state` == 2 ]; then
-        if [ $CONNECTOR_TYPE == "hdmi" ]; then
+if [ "$(cat /sys/class/switch/h2w/state)" = 2 ]; then
+        if [ "$CONNECTOR_TYPE" = "hdmi" ]; then
                 amixer cset name='Playback Path' 'OFF'
 		if [ -f /tmp/boot_complete ]; then
 #			echo "HDMI trigger start" > /dev/console
@@ -62,7 +62,7 @@ if [ `cat /sys/class/switch/h2w/state` == 2 ]; then
 	        amixer cset name='Playback Path' 'HP'
         fi
 else
-	if [ $CONNECTOR_TYPE == "hdmi" ]; then
+	if [ "$CONNECTOR_TYPE" = "hdmi" ]; then
 		amixer cset name='Playback Path' 'OFF'
 		if [ -f /tmp/boot_complete ]; then
 #			echo "HDMI trigger start" > /dev/console
@@ -75,3 +75,4 @@ else
 fi
 
 exit 0
+

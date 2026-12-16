@@ -1,24 +1,36 @@
 # Retron SQ CFW Build Environment
 # Based on Ubuntu 20.04 LTS for Buildroot compatibility
 #
-# Build:  docker build -t retron-sq-build ./docker
-# Run:    docker run -it --rm -v ${PWD}:/workspace retron-sq-build
+# Default SDK with Ethernet tools: docker build -t retron-sq-build ./docker
+# Standard --no-usb-ethernet repack only: docker build --target packaging -t retron-sq-build:packaging ./docker
 #
-FROM ubuntu:20.04
+FROM ubuntu:20.04 AS packaging
 
 # Prevent interactive prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=UTC
 
-# Set locale
-RUN apt-get update && apt-get install -y locales && \
-    locale-gen en_US.UTF-8
+# Minimal packaging tools for the Standard comparison build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash binutils coreutils e2fsprogs fakeroot gdisk grep mawk python3 squashfs-tools \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+WORKDIR /workspace
+RUN useradd -m -s /bin/bash builder && \
+    mkdir -p /tmp/buildroot-build && \
+    chown builder:builder /workspace /tmp/buildroot-build
+USER builder
+CMD ["/bin/bash"]
+
+FROM packaging AS sdk
+USER root
 ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
 # Install build dependencies for Rockchip Buildroot
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    locales \
     # Core build tools
     build-essential \
     gcc \
@@ -43,15 +55,11 @@ RUN apt-get update && apt-get install -y \
     u-boot-tools \
     lzop \
     # Filesystem tools
-    squashfs-tools \
     dosfstools \
     mtools \
     parted \
-    gdisk \
     kpartx \
-    e2fsprogs \
     # Python (for Buildroot/scripts)
-    python3 \
     python3-pip \
     python-is-python3 \
     # Version control
@@ -83,23 +91,15 @@ RUN apt-get update && apt-get install -y \
     libmpc-dev \
     libgmp-dev \
     libmpfr-dev \
+    zlib1g-dev \
     # For host tools
     graphviz \
     python3-matplotlib \
     # Cleanup
-    && apt-get clean \
+    && locale-gen en_US.UTF-8 && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Create workspace directory
-WORKDIR /workspace
-
-# Set environment variables for cross-compilation
-ENV CROSS_COMPILE=arm-linux-gnueabihf-
-ENV ARCH=arm
-
-# Create non-root user for builds (some Buildroot packages require this)
-RUN useradd -m -s /bin/bash builder && \
-    chown -R builder:builder /workspace
+USER builder
 
 # Default command
 CMD ["/bin/bash"]

@@ -1,0 +1,149 @@
+Return the last scanout buffer on SQ menu and content transitions.
+Retire a pending buffer once, including after a failed queue or wait.
+Release before EGL teardown, while the owning GBM surface still exists.
+
+--- a/gfx/drivers_context/drm_ctx.c
++++ b/gfx/drivers_context/drm_ctx.c
+@@ -443,6 +443,8 @@
+    unsigned width, height, stride, handle;
+    struct drm_fb *fb = (struct drm_fb*)calloc(1, sizeof(*fb));
+ 
++   if (!fb)
++      return NULL;
+    fb->bo = bo;
+ 
+    width  = gbm_bo_get_width(bo);
+@@ -531,35 +533,63 @@
+    /* Page flip has taken place. */
+ 
+    /* This buffer is not on-screen anymore. Release it to GBM. */
+-   gbm_surface_release_buffer(drm->gbm_surface, drm->bo);
++   if (drm->bo)
++      gbm_surface_release_buffer(drm->gbm_surface, drm->bo);
+    /* This buffer is being shown now. */
+-   drm->bo = drm->next_bo;
++   drm->bo      = drm->next_bo;
++   drm->next_bo = NULL;
+ 
+    return false;
+ }
+ 
++/* Return every outstanding front-buffer lock before destroying EGL.
++ * A failed event wait can leave two different buffers outstanding. */
++static void sq_release_front_buffers(gfx_ctx_drm_data_t *drm)
++{
++   if (drm->next_bo && drm->next_bo != drm->bo)
++      gbm_surface_release_buffer(drm->gbm_surface, drm->next_bo);
++   if (drm->bo)
++      gbm_surface_release_buffer(drm->gbm_surface, drm->bo);
++   drm->bo               = NULL;
++   drm->next_bo          = NULL;
++   drm->waiting_for_flip = false;
++}
++
+ static bool gfx_ctx_drm_queue_flip(gfx_ctx_drm_data_t *drm)
+ {
+    struct drm_fb *fb = NULL;
+ 
+    drm->next_bo      = gbm_surface_lock_front_buffer(drm->gbm_surface);
++   if (!drm->next_bo)
++      return false;
+    fb                = (struct drm_fb*)gbm_bo_get_user_data(drm->next_bo);
+ 
+    if (!fb)
+       fb             = (struct drm_fb*)drm_fb_get_from_bo(drm->next_bo);
++   if (!fb)
++      goto error;
+ 
+    if (switch_mode)
+    {
+       RARCH_DBG("[KMS]: modeswitch detected, creating the new CRTC\n");
+-      drmModeSetCrtc(g_drm_fd, g_crtc_id, fb->fb_id, 0, 0, &g_connector_id, 1, g_drm_mode);
+-      switch_mode = false;
++      if (drmModeSetCrtc(g_drm_fd, g_crtc_id, fb->fb_id, 0, 0,
++               &g_connector_id, 1, g_drm_mode) < 0)
++         goto error;
++      /* The synchronous modeset already displays this buffer. */
++      drm->bo      = drm->next_bo;
++      drm->next_bo = NULL;
++      switch_mode  = false;
++      return false;
+    }
+ 
+    if (drmModePageFlip(g_drm_fd, g_crtc_id, fb->fb_id,
+          DRM_MODE_PAGE_FLIP_EVENT, &drm->waiting_for_flip) == 0)
+       return true;
+ 
+-   /* Failed to queue page flip. */
++error:
++   /* No page flip owns the new buffer on failure. */
++   gbm_surface_release_buffer(drm->gbm_surface, drm->next_bo);
++   drm->next_bo = NULL;
+    return false;
+ }
+ 
+@@ -575,13 +605,13 @@
+       RARCH_DBG("[KMS]: modeswitch detected, doing GBM and EGL stuff\n");
+       if (drm->gbm_surface)
+       {
+-         if (drm->bo)
+-            gbm_surface_release_buffer(drm->gbm_surface, drm->bo);
+-         if (drm->next_bo)
+-            gbm_surface_release_buffer(drm->gbm_surface, drm->bo);
+          egl_ctx_data_t *egl = &drm->egl;
+-         eglDestroySurface(egl->dpy, egl->surf);
+-
++         if (gfx_ctx_drm_wait_flip(drm, true))
++            return;
++         sq_release_front_buffers(drm);
++         if (egl->surf != EGL_NO_SURFACE)
++            eglDestroySurface(egl->dpy, egl->surf);
++         egl->surf = EGL_NO_SURFACE;
+          gbm_surface_destroy(drm->gbm_surface);
+       }
+       drm->gbm_surface = gbm_surface_create(
+@@ -592,10 +622,14 @@
+             GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+ 
+       if (!drm->gbm_surface)
++      {
+          RARCH_ERR("[KMS/EGL]: Couldn't create GBM surface.\n");
++         return;
++      }
+ 
+       /* Creates an EGL surface and make it current */
+-      egl_create_surface(&drm->egl, (EGLNativeWindowType)drm->gbm_surface);
++      if (!egl_create_surface(&drm->egl, (EGLNativeWindowType)drm->gbm_surface))
++         return;
+       egl_bind_hw_render(&drm->egl, true);
+    }
+ 
+@@ -655,6 +689,15 @@
+    drm_restore_crtc();
+ 
+    if (drm->gbm_surface)
++   {
++      sq_release_front_buffers(drm);
++      RARCH_LOG("[KMS]: SQ front buffers released.\n");
++   }
++#ifdef HAVE_EGL
++   if (drm->gbm_dev)
++      egl_destroy(&drm->egl);
++#endif
++   if (drm->gbm_surface)
+       gbm_surface_destroy(drm->gbm_surface);
+ 
+    if (drm->gbm_dev)
+@@ -684,11 +727,8 @@
+    /* Make sure we acknowledge all page-flips. */
+    gfx_ctx_drm_wait_flip(drm, true);
+ 
+-#ifdef HAVE_EGL
+-   egl_destroy(&drm->egl);
+-#endif
+-
+    free_drm_resources(drm);
++   switch_mode = false;
+ 
+    g_drm_mode          = NULL;
+    g_crtc_id           = 0;

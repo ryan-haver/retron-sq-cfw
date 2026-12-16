@@ -1,6 +1,6 @@
-#!/bin/bash
+#!/bin/sh
 
-source /usr/bin/av_helper.sh
+. /usr/bin/av_helper.sh
 
 usage()
 {
@@ -71,8 +71,8 @@ case $OPTION in
 
 		shift
 		shift
-		typeset -u PROP
-		for PROP in $@;do
+		for prop_raw in "$@"; do
+			PROP=$(echo "$prop_raw" | tr 'a-z' 'A-Z')
 			VAL=$(drm_get_properties $ID $PROP)
 			[ -z "$VAL" ] && VAL="unknown"
 			echo $VAL
@@ -115,8 +115,8 @@ case $OPTION in
 
 		shift
 		shift
-		typeset -u PROP
-		for PROP in $@;do
+		for prop_raw in "$@"; do
+			PROP=$(echo "$prop_raw" | tr 'a-z' 'A-Z')
 			VAL=$(alsa_get_properties $ID $PROP)
 			[ -z "$VAL" ] && VAL="unknown"
 			echo $VAL

@@ -121,3 +121,8 @@ all.config
 
 # fetched Android config fragments
 android/configs/android-*.cfg
+
+# Generated build output assembly files (re-ignored specifically for Windows case-insensitive match)
+arch/arm/kernel/asm-offsets.s
+kernel/bounds.s
+scripts/mod/devicetable-offsets.s

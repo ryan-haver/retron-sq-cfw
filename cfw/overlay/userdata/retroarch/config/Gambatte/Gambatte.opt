@@ -1,0 +1,4 @@
+gambatte_gb_color_behavior = "GBC"
+gambatte_gbc_color_correction = "enabled"
+gambatte_gb_link_mode = "Not Connected"
+gambatte_gb_hw_mode = "Auto"

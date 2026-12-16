@@ -17,6 +17,21 @@ then
         exit 0
 fi
 source $TOP_DIR/buildroot/build/envsetup.sh $RK_CFG_BUILDROOT
+
+# Audit Buildroot configuration before initiating target compilation
+LINTER_BIN="$TOP_DIR/check_buildroot_config.sh"
+BR_CONFIG="$TARGET_OUTPUT_DIR/.config"
+
+if [ -f "$LINTER_BIN" ] && [ -f "$BR_CONFIG" ]; then
+    echo "==> Auditing Buildroot configurations against RK3128 specifications..."
+    "$LINTER_BIN" "$BR_CONFIG"
+    
+    if [ $? -ne 0 ]; then
+        echo "ERROR: Buildroot .config fails architectural requirements. Aborting compilation!"
+        exit 1
+    fi
+fi
+
 make
 if [ $? -ne 0 ]; then
     exit 1

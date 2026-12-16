@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stock ordered init loop, recording failure while still reaching input/reset.
+status=0
+for i in "${RQ_ROOT:-}"/etc/init.d/S??*; do
+    [ -f "$i" ] || continue
+    case "$i" in
+      *.sh) (set -- start; . "$i") || status=1 ;;
+      *) "$i" start || status=1 ;;
+    esac
+done
+printf '%s\n' "$status" > "${RQ_ROOT:-}/run/recovery-init.status"
+exit "$status"

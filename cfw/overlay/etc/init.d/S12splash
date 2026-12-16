@@ -1,0 +1,73 @@
+#!/bin/sh
+# Draw once after udev, while storage and cartridge preparation are still ahead.
+# Never take DRM master or leave a viewer running alongside RetroArch.
+case "$1" in start|handoff) ;; *) exit 0 ;; esac
+umask 077
+fb=/sys/class/graphics/fb0
+hdmi=/sys/class/drm/card0-HDMI-A-1
+logo=/etc/sq-unleashed.png
+run=/run/retron
+marker=$run/splash.time
+
+# Count storage setup, cartridge checks and audio routing toward the hold.
+# The bench monitor also needs time to sync when fb0 first enables HDMI.
+# Never hold a later Reset, an absent display or a failed draw.
+handoff() {
+    [ -f "$marker" ] && [ ! -L "$marker" ] || return
+    timing=$(head -c 48 "$marker")
+    rm -f "$marker" || return
+    [ "$(cat "$hdmi/status")" = connected ] || return
+    pause=$(awk -v timing="$timing" '
+        NR==1 {
+            if (split(timing,t," ")!=2 || t[1]!~/^[0-9]+\.[0-9]+$/ ||
+                t[2]!~/^(0|2\.50)$/ || $1!~/^[0-9]+\.[0-9]+$/ || $1<t[1]+0) exit
+            remaining=3+t[2]-($1-t[1])
+            if (remaining>3) remaining=3
+            if (remaining>=0.01) printf "%.2f",remaining
+        }' /proc/uptime)
+    if [ -n "$pause" ]; then
+        echo "SQ splash hold $pause seconds"
+        sleep "$pause"
+    else
+        echo 'SQ splash handoff without extra delay'
+    fi
+}
+
+splash() {
+    [ -c /dev/fb0 ] && [ "$(cat "$fb/bits_per_pixel")" = 32 ] &&
+        [ "$(cat "$hdmi/status")" = connected ] || {
+        echo 'Splash skipped, no connected 32-bit framebuffer'
+        return
+    }
+    # fbv can return success on decode or mmap errors. In quiet mode both
+    # produce a diagnostic. EOF prevents interactive input or a slideshow wait.
+    if ! message=$(FRAMEBUFFER=/dev/fb0 /usr/bin/fbv -c -u -i -f -s 1 "$logo" </dev/null 2>&1) ||
+        [ -n "$message" ]; then
+        echo 'Splash viewer failed'
+        return
+    fi
+    # SQ 02 had a valid fb0 but no active HDMI encoder before the menu.
+    # Reapply the current origin to commit the fbdev mode without changing it.
+    settle=0
+    if [ "$(cat "$hdmi/enabled")" = disabled ]; then
+        if [ "$(cat "$fb/pan")" != 0,0 ] || ! printf '0,0\n' > "$fb/pan"; then
+            echo 'Splash drawn, framebuffer activation unavailable'
+            return
+        fi
+        # The BRIO saw 2.13 to 2.77 seconds on two SQ 08 cold starts
+        # with a two-second sync allowance. Keep the same three-second
+        # sleep cap and allow another half second only on this HDMI path.
+        settle=2.50
+    fi
+    echo 'SQ Unleashed drawn on fb0'
+    if read -r shown _ < /proc/uptime; then
+        printf '%s %s\n' "$shown" "$settle" > "$marker"
+    fi
+}
+
+if [ "$1" = start ]; then
+    mkdir -p "$run" && rm -f "$marker" && splash > "$run/splash.log" 2>/dev/null
+elif [ -f "$marker" ]; then
+    handoff >> "$run/splash.log" 2>/dev/null
+fi
+exit 0

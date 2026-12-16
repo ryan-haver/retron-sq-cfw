@@ -1,0 +1,15 @@
+#!/bin/sh
+# One launcher. Return to rcS so input-event-daemon can handle reset.
+. /etc/check_dumper.sh
+case "$1" in
+    start) RunGame auto ;;
+    menu) RunGame menu ;;
+    play)
+        [ "$#" -eq 3 ] || exit 2
+        case "$2" in vbam|mgba|gpsp|gambatte|fceumm|snes9x2005) ;; *) exit 2 ;; esac
+        RunGame "$2" "$3" ;;
+    stop) KillGame ;;
+    restart|reload|reset) ResetROM ;;
+    status) game_alive ;;
+    *) echo "Usage: $0 {start|menu|play CORE PATH|stop|restart|reset|status}" >&2; exit 2 ;;
+esac

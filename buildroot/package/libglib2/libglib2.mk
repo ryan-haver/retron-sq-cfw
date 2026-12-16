@@ -98,7 +98,11 @@ HOST_LIBGLIB2_CONF_OPTS = \
 	--disable-selinux \
 	--disable-systemtap \
 	--disable-xattr \
+	--disable-compile-warnings \
 	--with-pcre=system
+
+# GCC 9+ treats -Wformat-overflow as an error via -Werror in old glib2 code
+HOST_LIBGLIB2_CONF_ENV = CFLAGS="$(HOST_CFLAGS) -Wno-error=format-overflow"
 
 LIBGLIB2_DEPENDENCIES = \
 	host-pkgconf host-libglib2 \

@@ -1,0 +1,155 @@
+#!/bin/sh
+# Mirror a single verified cartridge from the internal read-only mount. Only
+# new regular files are published on ext2. Existing saves never get replaced.
+set -u
+umask 077
+. /etc/retron-storage.sh
+[ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --launch ]; } || exit 2
+device=$1
+game=$2
+header=
+snapshot=
+case "$game" in "$CART"/*) ;; *) exit 2 ;; esac
+case "$game" in *[[:cntrl:]]*) exit 2 ;; esac
+base=${game##*/}
+base=${base%.*}
+# No title to associate with a save or a launch. Preserve only verified
+# ROM data under its hash-qualified fallback name.
+[ -n "$base" ] || [ "${3:-}" != --launch ] || exit 2
+reader_ready() {
+    check_media "$device" "$CART" vfat ro check &&
+        [ "$(readlink -f "$game")" = "$game" ] && [ -f "$game" ] && [ ! -L "$game" ]
+}
+reader_ready || exit 2
+size=$(stat -c %s "$game") || exit 2
+case "$size" in ''|*[!0-9]*|?????????*) exit 2 ;; esac
+# Check only the header arithmetic and sensible size. Do not require any
+# particular publisher logo or copy copyrighted BIOS bytes into the build.
+case "$game" in
+    *.[gG][bB][aA])
+        [ "$size" -ge 192 ] && [ "$size" -le 33554432 ] || exit 2
+        hexdump -v -s 160 -n 30 -e '1/1 "%u\n"' "$game" |
+            awk 'NR==19 {fixed=$1} {sum+=$1}
+                 END {exit !(NR==30 && fixed==150 && (sum+25)%256==0)}' || exit 2
+        platform="Game Boy Advance"
+        ext=gba ;;
+    *.[gG][bB]|*.[gG][bB][cC])
+        [ "$size" -ge 32768 ] && [ "$size" -le 8388608 ] || exit 2
+        header=$(hexdump -v -s 308 -n 26 -e '1/1 "%u\n"' "$game" |
+            awk -v bytes="$size" 'NR==16 {flag=$1} NR==20 {kind=$1}
+                 NR==21 {rom=$1} NR==22 {ram=$1} {sum+=$1}
+                 END {
+                    if (NR!=26 || (sum+25)%256!=0) exit 1
+                    expected=32768
+                    if (rom<=8) { for (i=0;i<rom;i++) expected*=2 }
+                    else if (rom==82) expected=72*16384
+                    else if (rom==83) expected=80*16384
+                    else if (rom==84) expected=96*16384
+                    else exit 1
+                    if (bytes!=expected) exit 1
+                    print flag ":" kind ":" ram
+                 }') || exit 2
+        flag=${header%%:*}
+        case "$game:$flag" in
+            *.[gG][bB][cC]:*|*:128|*:192) platform="Game Boy Color"; ext=gbc ;;
+            *) platform="Game Boy"; ext=gb ;;
+        esac ;;
+    *) exit 2 ;;
+esac
+echo "Header check passed for $platform" >&2
+userdata_ready || exit 1
+dir() {
+    [ ! -L "$1" ] && { [ -d "$1" ] || mkdir "$1"; } &&
+        [ "$(readlink -f "$1")" = "$1" ]
+}
+hash_file() {
+    hash=$(sha256sum < "$1") || return 1
+    hash=${hash%% *}
+    [ "${#hash}" -eq 64 ] && printf '%s\n' "$hash"
+}
+
+publish() (
+    source=$1
+    target=$2
+    expected=$3
+    bytes=$4
+    [ ! -L "$target" ] || exit 1
+    if [ -e "$target" ]; then
+        [ -f "$target" ] && [ "$(hash_file "$target")" = "$expected" ] || exit 1
+        echo "Already archived $bytes bytes $expected" >&2
+        exit 0
+    fi
+    df -Pk "$USERDATA" | awk -v bytes="$bytes" \
+        'END {exit !($4 ~ /^[0-9]+$/ && $4 >= 16384+(bytes+1023)/1024)}' || exit 1
+    temp=$(mktemp "${target%/*}/.sq-copy-XXXXXX") || exit 1
+    trap 'rm -f "$temp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    head -c "$bytes" "$source" > "$temp" &&
+        [ "$(stat -c %s "$temp")" = "$bytes" ] &&
+        [ "$(hash_file "$temp")" = "$expected" ] &&
+        reader_ready && userdata_ready && ln "$temp" "$target" || exit 1
+    echo "Archived $bytes bytes $expected" >&2
+)
+romhash=$(hash_file "$game") || exit 2
+safe=$(printf '%s' "$base" | LC_ALL=C tr -c 'A-Za-z0-9._ -' '_' | head -c 80)
+case "$safe" in ''|.*) safe=Game ;; esac
+folder="$USERDATA/rom/Nintendo - $platform"
+dir "$USERDATA/rom" && dir "$folder" || exit 1
+short=$(printf '%.12s' "$romhash")
+stem="$safe [$short]"
+local_game="$folder/$stem.$ext"
+publish "$game" "$local_game" "$romhash" "$size" || exit 1
+if [ -z "$base" ]; then
+    sync && [ "$(hash_file "$local_game")" = "$romhash" ] || exit 1
+    exit 0
+fi
+# Preserve any same-name battery data as a separate immutable snapshot.
+# Never feed an unconfirmed save format to a running game.
+count=0
+for save in "${game%.*}".[sS][aA][vV] "${game%.*}".[sS][rR][mM]; do
+    [ -f "$save" ] && [ ! -L "$save" ] && [ -s "$save" ] || continue
+    count=$((count + 1))
+    [ "$(readlink -f "$save")" = "$save" ] && reader_ready || exit 1
+    bytes=$(stat -c %s "$save") || exit 1
+    case "$bytes" in ''|*[!0-9]*|????????*) continue ;; esac
+    [ "$bytes" -le 1048576 ] || continue
+    savehash=$(hash_file "$save") || exit 1
+    saves="$USERDATA/cart-saves/$romhash"
+    dir "$USERDATA/cart-saves" && dir "$saves" || exit 1
+    snapshot="$saves/$savehash.${save##*.}"
+    publish "$save" "$snapshot" "$savehash" "$bytes" || exit 1
+done
+if [ "${3:-}" = --launch ]; then
+    # Reuse the same hash-qualified name in the menu and on insertion.
+    # Keep the older direct-launch path when it already has progress.
+    old="$USERDATA/saves/$romhash"
+    if [ -e "$old" ] || [ -L "$old" ] || [ -e "$USERDATA/states/$romhash" ]; then
+        echo 'Using existing direct-launch save layout' >&2
+        exit 1
+    fi
+    active="$USERDATA/saves/$stem.srm"
+    dir "$USERDATA/saves" && [ ! -L "$active" ] || exit 1
+    if [ -e "$active" ]; then
+        [ -f "$active" ] || exit 1
+        echo 'Preserved existing local save' >&2
+    elif [ "$count" = 1 ] && [ -n "${snapshot:-}" ]; then
+        # Only import a separate copy of a plain battery RAM file with the
+        # exact size declared by a non-RTC Game Boy cartridge. Unknown or
+        # ambiguous saves, including GBA Flash/EEPROM, stay backups only.
+        case "${header:-}" in
+            *:3:*|*:9:*|*:19:*|*:27:*|*:30:*) ram=${header##*:} ;;
+            *) ram=0 ;;
+        esac
+        case "$ram:$bytes" in
+            2:8192|3:32768|4:131072|5:65536)
+                publish "$snapshot" "$active" "$savehash" "$bytes" || exit 1
+                echo 'Seeded new local battery RAM from verified snapshot' >&2 ;;
+            *) echo 'Battery format unconfirmed. Snapshot only.' >&2 ;;
+        esac
+    fi
+    sync && [ "$(hash_file "$local_game")" = "$romhash" ] || exit 1
+    echo 'Launching verified local copy' >&2
+    printf '%s\n' "$local_game"
+else
+    sync
+fi

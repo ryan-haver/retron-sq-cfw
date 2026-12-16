@@ -1,0 +1,9 @@
+#!/bin/sh
+# Never probe or mount a volume to save a diagnostic.
+[ "$1" = start ] || exit 0
+{
+    uname -a
+    ls -l /dev/mmcblk* /dev/block/by-name/
+    cat /proc/mounts
+} > /run/early-debug.log 2>&1
+exit 0

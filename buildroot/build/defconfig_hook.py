@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
 import os
 import re
@@ -14,25 +14,25 @@ def common_config(configs):
         allconfigs[config] = set()
 
         for line in open(config):
-            m = re.match("#*\s*(BR2_\w+)[\s=](.*)$", line)
+            m = re.match(r"#*\s*(BR2_\w+)[\s=](.*)$", line)
             if not m:
                 continue
             option, value = m.groups()
             allconfigs[config].add((option, value))
 
-    common = allconfigs.values()[0].copy()
-    for config in allconfigs.keys():
+    common = list(allconfigs.values())[0].copy()
+    for config in list(allconfigs.keys()):
         common &= allconfigs[config]
-    for config in allconfigs.keys():
+    for config in list(allconfigs.keys()):
         allconfigs[config] -= common
 
-    print common
+    print(common)
 
 def load_base(base_cfgs, cfg):
     base_cfgs[cfg] = set()
 
     for line in open(cfg):
-        n = re.match('\s*#include\s*"(\w+\.\w+)"\s*$', line)
+        n = re.match(r'\s*#include\s*"(\w+\.\w+)"\s*$', line)
         if n:
             name = n.group(1)
             path = os.path.dirname(os.path.realpath(cfg))
@@ -42,7 +42,7 @@ def load_base(base_cfgs, cfg):
             load_base(base_cfgs, name)
             continue
 
-        m = re.match("#*\s*(BR2_\w+)[\s=](.*)$", line)
+        m = re.match(r"#*\s*(BR2_\w+)[\s=](.*)$", line)
         if m:
             option, value = m.groups()
             base_cfgs[cfg].add((option, value))
@@ -54,7 +54,7 @@ def split_config(base_cfgs, config, output):
 
     with open(output, "w+") as f:
         for line in open(config):
-            m = re.match("#*\s*(BR2_\w+)[\s=](.*)$", line)
+            m = re.match(r"#*\s*(BR2_\w+)[\s=](.*)$", line)
             if not m:
                 f.write(line)
                 continue
@@ -100,7 +100,7 @@ def merge_base(config):
     result = ''
     overlay = ''
     for line in open(config):
-        n = re.match('#include\s*"(\w+\.\w+)"$', line)
+        n = re.match(r'#include\s*"(\w+\.\w+)"$', line)
 
         if n:
             path = os.path.dirname(os.path.realpath(config))

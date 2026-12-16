@@ -189,8 +189,8 @@
 		simple-audio-card,widgets =
 			"Headphone", "Headphone Jack";
 		simple-audio-card,routing =
-			"Headphone Jack", "HPOL",
-			"Headphone Jack", "HPOR";
+			"Headphone Jack", "HPOUTL",
+			"Headphone Jack", "HPOUTR";
 
 		simple-audio-card,dai-link@0 {
 			format = "i2s";
@@ -408,6 +408,17 @@
 
 &hdmi {
 	status = "okay";
+
+	/* Lower the DDC I2C clock rate to 50 kHz to mitigate line capacitance and noise */
+	i2c-scl-rising-time-ns = <20000>;
+	i2c-scl-falling-time-ns = <4000>;
+
+	/* Direct the DRM subsystem to bypass EDID validation and force output */
+	force-output;
+	
+	/* Force fallback to Video Identification Code (VIC) 4: 1280x720p @ 60Hz */
+	force_timing = <4>; 
+	force-bus-format = <0x2025>; /* Force YUV444 8-bit bus encoding to match KMS limits */
 };
 
 &hevc {
