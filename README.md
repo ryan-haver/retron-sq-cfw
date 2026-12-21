@@ -8,6 +8,8 @@
   <samp>SQ 12 &nbsp; ◆ &nbsp; UNIVERSAL + ETHERNET &nbsp; ◆ &nbsp; v1.0.0-rc.1</samp>
 </p>
 <p align="center">
+  <a href="#beyond-stock-firmware">Stock vs. SQ Unleashed</a> &nbsp; · &nbsp;
+  <a href="#whats-running-under-the-hood">What's Running</a> &nbsp; · &nbsp;
   <a href="#press-start">▶ Press Start</a> &nbsp; · &nbsp;
   <a href="#player-one">Controls</a> &nbsp; · &nbsp;
   <a href="#stage-select">Systems</a> &nbsp; · &nbsp;
@@ -15,10 +17,43 @@
   <a href="docs/BUILD.md">Build guide</a>
 </p>
 
-Boot straight to RetroArch, explore five classic systems with six emulator cores, and play from a spare microSD. Pick up a controller and try **SQ Path**, a tiny original GBA game that doubles as a save test. After setup, you can play offline with the original wired pad.
+**SQ Unleashed** turns the Hyperkin RetroN SQ from a locked-down, cartridge-only Game Boy dumper into an open, self-contained five-system retro console. Boot straight into a custom-patched **RetroArch 1.16.0** menu, play **GB, GBC, GBA, NES, and SNES** directly from a PC-readable microSD card with six emulator cores, use **Save States** and **History**, and optionally inspect live memory, display, and boot telemetry over **USB Ethernet** — all while keeping offline plug-and-play operation with the original wired pad.
 
 > [!WARNING]
-> **Leave the cartridge slot empty.** An earlier build [counted two writes to the internal reader](docs/SQ-HARDWARE.md#sq-08-on-the-replacement-card) despite a read-only mount. SQ 12 adds another layer of protection. Physical cartridge play and an independent before-and-after save comparison still block stable v1. Keep valuable games and flashcarts out of this test.
+> **Leave the cartridge slot empty.** An earlier build [counted two writes to the internal reader](docs/SQ-HARDWARE.md#sq-08-on-the-replacement-card) despite a read-only mount. SQ 12 adds a verified read-only loop layer and write-counter checks, but physical cartridge play and an independent before-and-after save comparison still block stable v1.0.0. Keep valuable games and flashcarts out of this test.
+
+## Beyond Stock Firmware
+
+Out of the box, the Hyperkin RetroN SQ ships with a stripped-down RetroArch 1.7.4 runtime that hides the menu, requires a physical cartridge on every boot, and supports only Game Boy family hardware. **SQ Unleashed** rebuilds the userspace, init sequence, display lifecycle, storage model, networking, and verification tooling from the ground up while preserving the stock RK3128 bootloader, Linux 4.4.159 kernel, and Mali graphics ABI.
+
+| Capability | Stock Hyperkin Firmware | SQ Unleashed (`SQ 12` / `v1.0.0-rc.1`) |
+| --- | --- | --- |
+| **Frontend & Menu** | Locked-down RetroArch 1.7.4; no user menu, no History, no Save States | Patched **RetroArch 1.16.0** RGUI menu (<kbd>Start</kbd>+<kbd>Select</kbd> Quick Menu, Save States, History, Favorites, offline RDB databases) + automatic single-shot fallback to 1.7.4 on video failure |
+| **Systems & Cores** | GB / GBC / GBA only (3 stock cores: VBA-M, mGBA, gpSP) | **5 systems, 6 cores:** GB/GBC (**Gambatte**, mGBA, VBA-M), GBA (**mGBA**, **gpSP**, **VBA-M**), **NES** (**FCEUmm**), and **SNES** (**Snes9x 2005**) |
+| **Cartless SD Play** | Requires a physical cartridge; no user ROM library partition | Boots straight to a PC-accessible FAT32 **ROMS** partition (`mmcblk0p6`, mounted read-only during play) with `/userdata/rom` fallback and persistent ext2 saves/states (`mmcblk0p5`) |
+| **Card Setup & Sizing** | Fixed small stock partition layout | **Universal** edition auto-expands the compact 286.72 MB image on first boot via a guarded one-shot provisioner (`sq-provision`), or prepares full-size FAT32 on Windows with readback verification |
+| **Display & Memory Stability** | Single cold-boot KMS path; no HDMI retry or buffer teardown fixes | Four custom RetroArch KMS/GBM/menu patches: cold-boot single-HDMI encoder routing, History Quick Menu fix, bounded HDMI mode-loss retry, and scanout buffer release eliminating ~7–8 MiB/launch leaks |
+| **Boot Experience & Clock** | Stock loading screen; clock resets to 1970 with no RTC | Custom 1280 × 720 **SQ Unleashed** splash (`S12splash`) timed against startup work; monotonic boot-clock recovery (`sq-clock`) preserves report/save ordering across cold boots |
+| **Cartridge Reader Safety** | Raw `usbmount` auto-mount that kills/restarts RetroArch on hotplug | Replaces `usbmount` with an out-of-tree read-only **`loop.ko`** isolation layer (no raw FAT fallback), disk/partition write-counter checks, SHA-256 delayed archiving, and EverDrive Boot1 autoplay suppression *(physical save verification still pending)* |
+| **Networking & Diagnostics** | Completely offline; no Ethernet drivers or boot diagnostics | **13 out-of-tree USB Ethernet drivers** + non-blocking DHCP and USB hub support; zero open ports by default, with opt-in key-only Dropbear SSH telemetry (UID 727, RAM host key + on-screen verification code) |
+| **Controllers** | Stock wired SQ pad only | Stock SQ pad plus autoconfig profiles for **Hyperkin RetroN Cadet/Scout**, **PlayStation USB adapters**, and **Joypad OS SInput** receivers, verified through USB hubs |
+| **Recovery & Verification** | No crash logs, backup verification, or test harness | 4-slot rotating boot reports (`START`–`EXIT`/`FAULT`), guarded `userdata` unmount on Quit, read-only PC backup/ext2/save/archive auditors, built-in **SQ Check** & **SQ Path**, and 200+ automated host/QEMU-ARM tests |
+
+## What's Running Under the Hood
+
+SQ Unleashed runs on the RetroN SQ's **Rockchip RK3128** (quad-core ARM Cortex-A7, 256 MB RAM, Mali-400 GPU) using a strictly curated, reproducible userspace on top of the stock boot chain:
+
+- **Kernel & Out-of-Tree Modules:** Preserves the stock **Linux 4.4.159** boot image (`4d34316e...`) and proprietary Mali/EGL/GLES/GBM libraries for hardware compatibility, while compiling matching ARMv7 kernel modules offline from the pinned kernel tree: read-only **`loop.ko`** for reader isolation and **13 USB Ethernet modules** (`r8152` with an RTL8153 ECM compatibility patch, `ax88179_178a`, `asix`, `cdc_ether`, `cdc_ncm`, `smsc95xx`, `lan78xx`, `dm9601`, `sr9700`, `mii`, `libphy`, `microchip`, and `usbnet`).
+- **Patched RetroArch 1.16.0 Frontend:** Compiled via Buildroot with four targeted SQ fixes:
+  1. **Cold-boot HDMI routing** ([`0001`](buildroot/board/hyperkin/retron_sq/patches/retroarch/0001-select-compatible-sq-hdmi-controller.patch)) — validates and selects the RK3128's single HDMI-A encoder/CRTC when Linux boots without an active assignment.
+  2. **History Quick Menu input** ([`0002`](buildroot/board/hyperkin/retron_sq/patches/retroarch/0002-queue-quick-menu-after-playlist-run.patch)) — restores immediate Quick Menu navigation when launching games from History or playlists.
+  3. **Transient HDMI mode-loss retry** ([`0003`](buildroot/board/hyperkin/retron_sq/patches/retroarch/0003-retry-transient-sq-hdmi-mode-loss.patch)) — retries up to ten 100 ms KMS probes when the RK3128 briefly reports zero modes on menu return.
+  4. **Scanout buffer cleanup** ([`0004`](buildroot/board/hyperkin/retron_sq/patches/retroarch/0004-release-sq-scanout-buffers.patch)) — releases locked GBM front buffers before EGL teardown on every content/menu transition.
+- **Hardened Init & Storage Supervision:** Custom SysV scripts (`S12splash`, `S21mountall.sh`, `S41ethernet.sh`, `S49alsa`, `S50retroarch`) enforce a read-only SquashFS root (`mmcblk0p4`), verified writable ext2 `userdata` (`mmcblk0p5`), read-only FAT32 `ROMS` (`mmcblk0p6`), serialized `RESET` handling, and clean `userdata` release on **Quit RetroArch**. Networked RetroArch attack surfaces (remote commands, netplay announcements, online updaters, archive auto-extraction) are disabled.
+- **Built-in Hardware & Gameplay Diagnostics:** Every Universal/Hardware build includes original C/ROM programs — **SQ Hardware Check** (12-button pad matrix, stereo L/R audio tones, live storage/network/cartridge status, battery/savestate checks, and on-screen SSH host-code reveal) and **SQ Path** (4 KiB original GBA game testing shared battery saves across mGBA, gpSP, and VBA-M) — alongside optional PC-generated **SQ Panels** and **SQ Motion** suites for GB, GBC, NES, and SNES.
+- **Opt-In Bench Telemetry & Offline Recovery:** Ordinary cards start no network listeners. Adding validated `SQ-LIVE.TXT` and `SQ-SSH.PUB` files to `ROMS` enables a non-interactive Dropbear diagnostic service (`UID 727`, RAM-only host key matched to the TV screen) for live memory, core, input, and report inspection, paired with read-only PC tools ([`read_sq_reports.py`](scripts/device/read_sq_reports.py), [`review_sq_reports.py`](scripts/device/review_sq_reports.py)) that verify GPTs, ext2 allocation bitmaps, saves, and archived ROM hashes.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full partition map and project boundaries.
 
 ## Press Start
 
